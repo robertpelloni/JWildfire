@@ -24,6 +24,10 @@ import org.jwildfire.create.tina.base.motion.MotionCurve;
 import org.jwildfire.create.tina.io.FlameReader;
 import org.jwildfire.create.tina.randommovie.RandomMovieGeneratorList;
 import org.jwildfire.create.tina.render.ProgressUpdater;
+import org.jwildfire.ml.MlFrameInterpolator;
+import org.jwildfire.ml.MovieFrameInterpolation;
+import org.jwildfire.ml.PythonRpcMlBridge;
+import org.jwildfire.ml.VideoInterpolationWrapper;
 
 import javafx.application.Platform;
 import javafx.collections.FXCollections;
@@ -44,11 +48,13 @@ import javafx.scene.control.ProgressBar;
 import javafx.scene.control.Slider;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
+import javafx.scene.control.TextInputDialog;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
+import javafx.stage.DirectoryChooser;
 
 public class EasyMovieMakerController implements Initializable, SWFAnimationRenderThreadController {
 
@@ -59,6 +65,7 @@ public class EasyMovieMakerController implements Initializable, SWFAnimationRend
     @FXML private ComboBox<SequenceOutputType> outputTypeCmb;
     @FXML private Button renderBtn;
     @FXML private Button cancelBtn;
+    @FXML private Button interpolateFramesBtn;
     @FXML private ProgressBar progressBar;
 
     @FXML private ListView<String> flamesListView;
@@ -344,6 +351,58 @@ public class EasyMovieMakerController implements Initializable, SWFAnimationRend
         if (renderThread != null) {
             renderThread.setCancelSignalled(true);
         }
+    }
+
+    /**
+     * File-level FILM/RIFE hookup (TODO.md follow-up: "frame
+     * extraction/encoding"): interpolate a PNG frame directory into a
+     * slow-motion sequence over the local Python RPC bridge. Reports the
+     * backend diagnostic honestly when the ML service is not running - no
+     * fake frames are ever written.
+     */
+    @FXML private void onInterpolateFrames(ActionEvent event) {
+        if (tinaController == null) return;
+        DirectoryChooser inChooser = new DirectoryChooser();
+        inChooser.setTitle("Select PNG frame directory");
+        File inDir = inChooser.showDialog(interpolateFramesBtn.getScene().getWindow());
+        if (inDir == null) return;
+        TextInputDialog factorDialog = new TextInputDialog("2");
+        factorDialog.setTitle("Interpolate Frames");
+        factorDialog.setHeaderText("Slow-motion factor");
+        factorDialog.setContentText("Interpolated frames between each pair (1-8):");
+        String factorText = factorDialog.showAndWait().orElse(null);
+        if (factorText == null) return;
+        final int factor;
+        try {
+            factor = Integer.parseInt(factorText.trim());
+            if (factor < 1 || factor > 8) throw new NumberFormatException();
+        } catch (NumberFormatException ex) {
+            showAlert("Factor must be a whole number from 1 to 8.");
+            return;
+        }
+        DirectoryChooser outChooser = new DirectoryChooser();
+        outChooser.setTitle("Select output directory");
+        File outDir = outChooser.showDialog(interpolateFramesBtn.getScene().getWindow());
+        if (outDir == null) return;
+        interpolateFramesBtn.setDisable(true);
+        new Thread(() -> {
+            String message;
+            try (PythonRpcMlBridge bridge = new PythonRpcMlBridge()) {
+                MlFrameInterpolator interp =
+                        new MlFrameInterpolator(bridge, VideoInterpolationWrapper.MODEL_FILM);
+                MovieFrameInterpolation.Result result = MovieFrameInterpolation.interpolateSequence(
+                        inDir, factor, outDir, "frame", interp);
+                message = "Wrote " + result.outputFrames + " frames (" + result.inputFrames
+                        + " inputs, factor " + factor + ") to " + outDir.getPath();
+            } catch (Exception ex) {
+                message = "Interpolation failed: " + ex.getMessage();
+            }
+            final String msg = message;
+            Platform.runLater(() -> {
+                interpolateFramesBtn.setDisable(false);
+                showAlert(msg);
+            });
+        }, "movie-frame-interpolation").start();
     }
 
     private void updateMovieFields() {
