@@ -2,11 +2,15 @@ package org.jwildfire.ca.ui;
 
 import org.junit.jupiter.api.Test;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
 import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Preset serialization contract for the VoC Engine Lab.
@@ -17,6 +21,31 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * corrupt or unknown input instead of crashing the panel.
  */
 public class VoCEnginePresetTest {
+
+  /**
+   * Every curated preset shipped in presets/ must load cleanly through the
+   * same parser the UI uses and apply without loss of its named values.
+   */
+  @Test
+  public void testShippedPresetsApplyAndRoundTrip() throws IOException {
+    File dir = new File("presets");
+    assumeTrue(dir.isDirectory(), "presets/ directory not present in this checkout");
+    File[] files = dir.listFiles((d, name) -> name.endsWith(".properties"));
+    assertTrue(files != null && files.length > 0, "presets/ contains .properties files");
+    for (File file : files) {
+      Properties props = new Properties();
+      try (FileInputStream in = new FileInputStream(file)) {
+        props.load(in);
+      }
+      VoCEnginePanel panel = new VoCEnginePanel();
+      assertTrue(panel.applyPreset(props), file.getName() + " must name a known engine");
+      Properties exported = panel.exportCurrentPreset();
+      for (String key : props.stringPropertyNames()) {
+        assertEquals(props.getProperty(key), exported.getProperty(key),
+            file.getName() + ": " + key + " must survive the round trip");
+      }
+    }
+  }
 
   @Test
   public void testRoundTripPreservesEngineAndParams() {

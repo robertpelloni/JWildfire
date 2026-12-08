@@ -216,6 +216,12 @@ public class VoCEnginePanel extends JPanel {
     loadPresetBtn.addActionListener(e -> {
       JFileChooser fc = new JFileChooser();
       fc.setDialogTitle("Load VoC Engine Lab preset");
+      // Open at the shipped curated presets/ when it exists (working-dir
+      // relative — the repo root when launched normally), else the home dir.
+      java.io.File presetsDir = new java.io.File("presets");
+      if (presetsDir.isDirectory()) {
+        fc.setCurrentDirectory(presetsDir);
+      }
       if (fc.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
         return;
       }
