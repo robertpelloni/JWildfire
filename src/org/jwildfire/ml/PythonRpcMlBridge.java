@@ -87,7 +87,7 @@ public final class PythonRpcMlBridge implements MlBridge {
   }
 
   @Override
-  public MlTensor infer(String modelId, MlTensor input, Map<String, Double> params) throws MlException {
+  public MlTensor infer(String modelId, MlTensor input, Map<String, ?> params) throws MlException {
     if (modelId == null || modelId.isBlank()) {
       throw new IllegalArgumentException("modelId required");
     }

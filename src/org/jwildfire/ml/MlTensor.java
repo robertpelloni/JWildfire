@@ -23,6 +23,8 @@ import java.util.Arrays;
  * A dense float tensor (row-major data) plus its shape. Immutable; inputs are
  * validated so a tensor is always finite and shape-consistent — the wire
  * format to a Python inference service stays a flat float array plus dims.
+ * Zero-size dims are allowed (empty tensors are legitimate for text-only
+ * models); negative dims are not.
  */
 public final class MlTensor {
   private final float[] data;
@@ -37,8 +39,8 @@ public final class MlTensor {
     }
     long numel = 1L;
     for (long dim : shape) {
-      if (dim <= 0) {
-        throw new IllegalArgumentException("non-positive shape dim: " + dim);
+      if (dim < 0) {
+        throw new IllegalArgumentException("negative shape dim: " + dim);
       }
       numel *= dim;
     }

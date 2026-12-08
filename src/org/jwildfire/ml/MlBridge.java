@@ -37,10 +37,11 @@ public interface MlBridge extends AutoCloseable {
    *
    * @param modelId model registered on the backend (e.g. "rembg", "rife")
    * @param input   validated input tensor
-   * @param params  scalar call options, may be empty (never null)
+   * @param params  scalar call options (numbers or strings), may be empty
+   *                (never null)
    * @return the model output as a validated tensor
    */
-  MlTensor infer(String modelId, MlTensor input, Map<String, Double> params) throws MlException;
+  MlTensor infer(String modelId, MlTensor input, Map<String, ?> params) throws MlException;
 
   /** Convenience overload without call options. */
   default MlTensor infer(String modelId, MlTensor input) throws MlException {

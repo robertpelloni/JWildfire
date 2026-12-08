@@ -31,8 +31,8 @@ import java.util.List;
  * </pre>
  *
  * {@code params} is optional (omitted when empty) so the base contract stays
- * backward compatible; it carries scalar call options (interpolation alpha,
- * denoise strength, ...) as string→number.
+ * backward compatible; it carries scalar call options as string→number or
+ * string→string (interpolation alpha, TTS text, denoise strength, ...).
  *
  * Numbers follow the JSON grammar (incl. exponents); NaN/Infinity are not
  * JSON and are rejected by {@link MlTensor} before encoding. The response
@@ -48,7 +48,7 @@ final class MlJson {
     return encodeRequest(modelId, input, null);
   }
 
-  static String encodeRequest(String modelId, MlTensor input, java.util.Map<String, Double> params) {
+  static String encodeRequest(String modelId, MlTensor input, java.util.Map<String, ?> params) {
     float[] data = input.data();
     long[] shape = input.shape();
     StringBuilder sb = new StringBuilder(48 + data.length * 12 + shape.length * 8);
@@ -70,12 +70,23 @@ final class MlJson {
     if (params != null && !params.isEmpty()) {
       sb.append(",\"params\":{");
       boolean first = true;
-      for (java.util.Map.Entry<String, Double> entry : params.entrySet()) {
+      for (java.util.Map.Entry<String, ?> entry : params.entrySet()) {
         if (!first) {
           sb.append(',');
         }
         first = false;
-        sb.append(quote(entry.getKey())).append(':').append(Double.toString(entry.getValue()));
+        sb.append(quote(entry.getKey())).append(':');
+        Object value = entry.getValue();
+        if (value instanceof Number) {
+          sb.append(Double.toString(((Number) value).doubleValue()));
+        }
+        else if (value instanceof String) {
+          sb.append(quote((String) value));
+        }
+        else {
+          throw new IllegalArgumentException("param '" + entry.getKey() + "' must be Number or String, got "
+              + (value == null ? "null" : value.getClass().getSimpleName()));
+        }
       }
       sb.append('}');
     }
