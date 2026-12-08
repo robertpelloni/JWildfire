@@ -5,6 +5,8 @@ import org.jwildfire.ca.ElementaryCAEngine;
 import org.jwildfire.ca.GrayScottEngine;
 import org.jwildfire.ca.HodgepodgeEngine;
 import org.jwildfire.ca.abm.BoidEngine;
+import org.jwildfire.ca.abm.ParticleLifeEngine;
+import org.jwildfire.ca.abm.ParticleLifeGpu;
 import org.jwildfire.ca.abm.PhysarumEngine;
 import org.jwildfire.ca.export.ObjGeometry;
 import org.jwildfire.ca.export.VoCObjExporter;
@@ -121,6 +123,9 @@ public class VoCEnginePanel extends JPanel {
   private final JToggleButton heatmapBtn = new JToggleButton("False-color field");
   private final JToggleButton metricsBtn = new JToggleButton("Metrics");
   private final JToggleButton audioBtn = new JToggleButton("Audio-reactive");
+  private final JToggleButton gpuBtn = new JToggleButton("GPU accel");
+  /** Engine currently holding the GPU seam open (null = CPU path). */
+  private ParticleLifeEngine gpuEngine;
   private AudioReactiveBinding audioBinding;
   private AudioCaptureSpectrumSource audioSource;
 
@@ -249,6 +254,31 @@ public class VoCEnginePanel extends JPanel {
       }
     });
     controls.add(audioBtn);
+    gpuBtn.setToolTipText("Offload the Particle Life pairwise force step to the GPU via OpenCL (2D only, opt-in). Availability is probed in an isolated process - without working OpenCL it stays off and the CPU path runs unchanged. Resets when you switch engines.");
+    gpuBtn.addActionListener(e -> {
+      if (current == null || !(current.adapter.backend() instanceof ParticleLifeEngine)) {
+        gpuBtn.setSelected(false);
+        return;
+      }
+      ParticleLifeEngine engine = (ParticleLifeEngine) current.adapter.backend();
+      if (gpuBtn.isSelected()) {
+        engine.setGpuAcceleration(true);
+        if (engine.isGpuAccelerationActive()) {
+          gpuEngine = engine;
+        } else {
+          // Request was not granted: flip back and explain, same contract
+          // as the audio-reactive toggle on capture failure.
+          gpuBtn.setSelected(false);
+          JOptionPane.showMessageDialog(this,
+              "GPU acceleration unavailable. " + ParticleLifeGpu.availabilityMessage(),
+              "GPU accel", JOptionPane.WARNING_MESSAGE);
+        }
+      } else {
+        engine.setGpuAcceleration(false);
+        gpuEngine = null;
+      }
+    });
+    controls.add(gpuBtn);
 
     // Param search: random-restart sweeps ranking engine states by edge
     // density (the ParamSearch core is headless; this button drives it).
@@ -789,6 +819,14 @@ public class VoCEnginePanel extends JPanel {
       audioBinding = buildAudioBinding(entry);
     }
     audioBtn.setEnabled(!entry.params.isEmpty());
+    // GPU acceleration is Particle Life (2D) only, and it resets on every
+    // engine switch so the button can never disagree with the engine state.
+    if (gpuEngine != null) {
+      gpuEngine.setGpuAcceleration(false);
+      gpuEngine = null;
+    }
+    gpuBtn.setSelected(false);
+    gpuBtn.setEnabled(be instanceof ParticleLifeEngine);
 
     descriptionLbl.setText("<html><b>" + entry.label + "</b><br>" + entry.description + "</html>");
     descriptionLbl.setToolTipText(entry.description);

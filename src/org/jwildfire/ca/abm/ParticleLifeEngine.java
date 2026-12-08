@@ -49,6 +49,10 @@ public class ParticleLifeEngine {
   private float[][] matrix;
   private final Random random = new Random();
 
+  // Opt-in GPU acceleration for the pairwise force step (null = CPU path).
+  // Volatile because the UI thread flips it while the preview timer steps.
+  private volatile ParticleLifeGpu gpu;
+
   // Spatial hash (counting-sort grid) for the neighbor query. Cell size is
   // >= radius, so every particle within the radius is inside the wrapped
   // 3x3 cell block — the query is provably equivalent to the brute-force
@@ -98,11 +102,32 @@ public class ParticleLifeEngine {
   public void step() {
     int n = particles.size();
     Particle[] arr = particles.toArray(new Particle[0]);
-    buildGrid(arr);
+    // GPU path computes every particle's force in one kernel launch; the CPU
+    // path (grid) is the always-correct fallback and the default.
+    ParticleLifeGpu g = gpu;
+    float[] gpuForces = null;
+    if (g != null && n > 0) {
+      try {
+        gpuForces = gpuForces(g, arr);
+      } catch (Throwable t) {
+        // Opt-in acceleration must never take the sim down: any CL error
+        // drops us back to the CPU path permanently; the step continues.
+        disableGpu();
+        gpuForces = null;
+      }
+    }
+    if (gpuForces == null) {
+      buildGrid(arr);
+    }
     float[] force = new float[2];
     for (int i = 0; i < n; i++) {
       Particle p = arr[i];
-      forceWithGrid(i, arr, force);
+      if (gpuForces != null) {
+        force[0] = gpuForces[2 * i];
+        force[1] = gpuForces[2 * i + 1];
+      } else {
+        forceWithGrid(i, arr, force);
+      }
       p.vx = (p.vx + force[0]) * (1.0f - friction);
       p.vy = (p.vy + force[1]) * (1.0f - friction);
       // Velocity cap: without it a strong matrix lobe can accelerate particles
@@ -237,6 +262,99 @@ public class ParticleLifeEngine {
 
   public List<Particle> getParticles() {
     return particles;
+  }
+
+  // ------------------------------------------------------- GPU acceleration
+
+  /**
+   * Opt-in GPU acceleration for the pairwise force step (2D). Never throws:
+   * availability is probed in a crash-isolated child JVM (a broken OpenCL
+   * driver can hard-crash a JVM in ways no catch clause can contain), and any
+   * open failure simply leaves the engine on its CPU path. Callers should
+   * check {@link #isGpuAccelerationActive()} for the real state rather than
+   * assuming the request was granted.
+   */
+  public synchronized void setGpuAcceleration(boolean enable) {
+    if (enable) {
+      if (gpu == null && ParticleLifeGpu.isAvailable()) {
+        try {
+          gpu = ParticleLifeGpu.open();
+        } catch (Throwable t) {
+          gpu = null;
+        }
+      }
+    } else {
+      disableGpu();
+    }
+  }
+
+  /** True only when the GPU seam is actually open; false means CPU path. */
+  public boolean isGpuAccelerationActive() {
+    return gpu != null;
+  }
+
+  private synchronized void disableGpu() {
+    ParticleLifeGpu g = gpu;
+    gpu = null;
+    if (g != null) {
+      try {
+        g.close();
+      } catch (Throwable ignored) {
+        // Best-effort release: the seam reference is already dropped.
+      }
+    }
+  }
+
+  /**
+   * One kernel launch producing [fx0, fy0, fx1, fy1, ...] for all particles.
+   * The kernel mirrors {@link #accumulate} exactly (toroidal delta, radius
+   * cutoff, beta shape, matrix scaling), so only float summation order
+   * differs from the CPU grid path.
+   */
+  private float[] gpuForces(ParticleLifeGpu g, Particle[] arr) {
+    int n = arr.length;
+    float[] xs = new float[n];
+    float[] ys = new float[n];
+    int[] types = new int[n];
+    for (int i = 0; i < n; i++) {
+      xs[i] = arr[i].x;
+      ys[i] = arr[i].y;
+      types[i] = arr[i].type;
+    }
+    // Row-major flatten matching the kernel's matrix[ti * numTypes + type[j]].
+    float[] m = new float[numTypes * numTypes];
+    for (int a = 0; a < numTypes; a++) {
+      System.arraycopy(matrix[a], 0, m, a * numTypes, numTypes);
+    }
+    return g.forces(xs, ys, types, numTypes, m, width, height, radius, beta, maxForce);
+  }
+
+  /**
+   * Deep-copies tunables, attraction matrix and particle state from another
+   * engine of the same shape. Used by the GPU/CPU step-equivalence contract
+   * tests to start two engines from bit-identical state (init() alone cannot:
+   * it seeds from an unseeded Random).
+   */
+  void copyStateFrom(ParticleLifeEngine other) {
+    this.width = other.width;
+    this.height = other.height;
+    this.numTypes = other.numTypes;
+    this.radius = other.radius;
+    this.beta = other.beta;
+    this.friction = other.friction;
+    this.maxForce = other.maxForce;
+    this.maxSpeed = other.maxSpeed;
+    this.matrix = new float[numTypes][numTypes];
+    for (int a = 0; a < numTypes; a++) {
+      System.arraycopy(other.matrix[a], 0, this.matrix[a], 0, numTypes);
+    }
+    this.particles = new ArrayList<>(other.particles.size());
+    for (Particle src : other.particles) {
+      Particle p = new Particle(src.x, src.y, src.type);
+      p.vx = src.vx;
+      p.vy = src.vy;
+      this.particles.add(p);
+    }
   }
 
   public int getNumTypes() {
