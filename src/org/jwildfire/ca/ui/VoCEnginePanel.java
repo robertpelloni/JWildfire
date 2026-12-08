@@ -118,6 +118,8 @@ public class VoCEnginePanel extends JPanel {
   private int gridSize = DEFAULT_GRID;
   private EngineEntry current;
 
+  private final JToggleButton heatmapBtn = new JToggleButton("False-color field");
+
   public VoCEnginePanel() {
     setLayout(new BorderLayout(8, 8));
     setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
@@ -193,6 +195,17 @@ public class VoCEnginePanel extends JPanel {
     controls.add(runBtn);
     controls.add(stepBtn);
     controls.add(randomBtn);
+    heatmapBtn.setToolTipText("Render the engine's scalar field (fluid density, chemical concentration, agent trails) as a false-color heatmap instead of the plain state encoding.");
+    heatmapBtn.addActionListener(e -> {
+      if (current != null && current.adapter instanceof FieldView) {
+        ((FieldView) current.adapter).setHeatmap(heatmapBtn.isSelected());
+        preview.repaint();
+      }
+      else {
+        heatmapBtn.setSelected(false);
+      }
+    });
+    controls.add(heatmapBtn);
 
     // Param search: random-restart sweeps ranking engine states by edge
     // density (the ParamSearch core is headless; this button drives it).
@@ -699,6 +712,11 @@ public class VoCEnginePanel extends JPanel {
     for (Param p : entry.params) {
       p.apply.accept(p.value);
     }
+    // Keep the heatmap toggle honest across engine switches: only enabled
+    // when the incoming adapter exposes a scalar field (FieldView).
+    boolean fieldCapable = entry.adapter instanceof FieldView;
+    heatmapBtn.setEnabled(fieldCapable);
+    heatmapBtn.setSelected(fieldCapable && ((FieldView) entry.adapter).isHeatmap());
 
     descriptionLbl.setText("<html><b>" + entry.label + "</b><br>" + entry.description + "</html>");
     descriptionLbl.setToolTipText(entry.description);

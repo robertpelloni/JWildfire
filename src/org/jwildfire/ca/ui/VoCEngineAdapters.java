@@ -287,8 +287,13 @@ public final class VoCEngineAdapters {
   }
 
   /** Renders the Physarum chemoattractant trail map as a heat gradient. */
-  public static final class PhysarumAdapter implements VoCEngineAdapter {
+  public static final class PhysarumAdapter implements VoCEngineAdapter, FieldView {
     private final PhysarumEngine engine = new PhysarumEngine();
+    private boolean heatmap;
+
+    @Override public boolean supportsHeatmap() { return true; }
+    @Override public void setHeatmap(boolean on) { this.heatmap = on; }
+    @Override public boolean isHeatmap() { return heatmap; }
     private int width;
     private int height;
     private int numAgents = 400;
@@ -321,6 +326,9 @@ public final class VoCEngineAdapters {
 
     @Override
     public int[] getArgb() {
+      if (heatmap) {
+        return FieldPalette.toArgb(engine.getTrailMap(), FieldPalette.HEAT_RAMP);
+      }
       float[] trail = engine.getTrailMap();
       int[] out = new int[width * height];
       int n = Math.min(trail.length, out.length);
@@ -340,8 +348,13 @@ public final class VoCEngineAdapters {
   // ---------------------------------------------------------------- Fluid
 
   /** Renders LatticeBoltzmannEngine density as a blue-white field. */
-  public static final class FluidAdapter implements VoCEngineAdapter {
+  public static final class FluidAdapter implements VoCEngineAdapter, FieldView {
     private final LatticeBoltzmannEngine engine = new LatticeBoltzmannEngine();
+    private boolean heatmap;
+
+    @Override public boolean supportsHeatmap() { return true; }
+    @Override public void setHeatmap(boolean on) { this.heatmap = on; }
+    @Override public boolean isHeatmap() { return heatmap; }
     private int width;
     private int height;
 
@@ -372,6 +385,9 @@ public final class VoCEngineAdapters {
 
     @Override
     public int[] getArgb() {
+      if (heatmap) {
+        return FieldPalette.toArgb(engine.getDensity(), FieldPalette.HEAT_RAMP);
+      }
       float[] density = engine.getDensity();
       int[] out = new int[width * height];
       int n = Math.min(density.length, out.length);
@@ -723,8 +739,13 @@ public final class VoCEngineAdapters {
    * previews read consistently). Obstacles render as dark cutouts — the
    * silhouette is how you see the wake forming behind them.
    */
-  public static final class LatticeBoltzmann3DAdapter implements VoCEngineAdapter {
+  public static final class LatticeBoltzmann3DAdapter implements VoCEngineAdapter, FieldView {
     private final LatticeBoltzmann3DEngine engine = new LatticeBoltzmann3DEngine();
+    private boolean heatmap;
+
+    @Override public boolean supportsHeatmap() { return true; }
+    @Override public void setHeatmap(boolean on) { this.heatmap = on; }
+    @Override public boolean isHeatmap() { return heatmap; }
     private int width;
     private int height;
 
@@ -758,6 +779,27 @@ public final class VoCEngineAdapters {
 
     @Override
     public int[] getArgb() {
+      if (heatmap) {
+        // False-color density MIP: same volume projection, heat ramp instead
+        // of the blue-tinted plain encoding.
+        float[] field = new float[width * height];
+        float[] hmRho = engine.getDensity();
+        boolean[] hmObs = engine.getObstacles();
+        int hw = engine.getWidth(), hh = engine.getHeight(), hd = engine.getDepth();
+        for (int y = 0; y < height && y < hh; y++) {
+          for (int x = 0; x < width && x < hw; x++) {
+            float best = 0;
+            for (int z = 0; z < hd; z++) {
+              int cell = (z * hh + y) * hw + x;
+              if (!hmObs[cell] && hmRho[cell] > best) {
+                best = hmRho[cell];
+              }
+            }
+            field[y * width + x] = best;
+          }
+        }
+        return FieldPalette.toArgb(field, FieldPalette.HEAT_RAMP);
+      }
       float[] rho = engine.getDensity();
       boolean[] obs = engine.getObstacles();
       int w = engine.getWidth(), h = engine.getHeight(), d = engine.getDepth();
