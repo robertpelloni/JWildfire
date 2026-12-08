@@ -120,6 +120,9 @@ public class VoCEnginePanel extends JPanel {
 
   private final JToggleButton heatmapBtn = new JToggleButton("False-color field");
   private final JToggleButton metricsBtn = new JToggleButton("Metrics");
+  private final JToggleButton audioBtn = new JToggleButton("Audio-reactive");
+  private AudioReactiveBinding audioBinding;
+  private AudioCaptureSpectrumSource audioSource;
 
   public VoCEnginePanel() {
     setLayout(new BorderLayout(8, 8));
@@ -130,6 +133,15 @@ public class VoCEnginePanel extends JPanel {
     // the buttons because their listeners reference the timer (blank-final DA rules).
     timer = new Timer(33, e -> {
       if (current != null) {
+        // Audio-reactive: push band-driven param values before the sim step.
+        if (audioBtn.isSelected() && audioBinding != null && audioSource != null) {
+          int[] vals = audioBinding.update(audioSource);
+          for (int i = 0; i < vals.length && i < current.params.size(); i++) {
+            Param p = current.params.get(i);
+            p.value = vals[i];
+            p.apply.accept(vals[i]);
+          }
+        }
         current.adapter.tick();
         preview.repaint();
       }
@@ -210,6 +222,33 @@ public class VoCEnginePanel extends JPanel {
     metricsBtn.setToolTipText("Overlay live fluid metrics (mean/max speed, mid-channel throughput) on the preview. Fluid engines only.");
     metricsBtn.addActionListener(e -> preview.repaint());
     controls.add(metricsBtn);
+    audioBtn.setToolTipText("Drive the first three parameters from live audio (bass/mid/treble bands). Starts microphone capture when enabled.");
+    audioBtn.addActionListener(e -> {
+      if (audioBtn.isSelected()) {
+        if (current == null || current.params.isEmpty()) {
+          audioBtn.setSelected(false);
+          return;
+        }
+        try {
+          audioSource = new AudioCaptureSpectrumSource();
+          audioSource.start();
+          audioBinding = buildAudioBinding(current);
+        } catch (Exception ex) {
+          audioSource = null;
+          audioBinding = null;
+          audioBtn.setSelected(false);
+          JOptionPane.showMessageDialog(this, "Audio capture unavailable: " + ex.getMessage(),
+              "Audio-reactive", JOptionPane.WARNING_MESSAGE);
+        }
+      } else {
+        if (audioSource != null) {
+          audioSource.stop();
+          audioSource = null;
+        }
+        audioBinding = null;
+      }
+    });
+    controls.add(audioBtn);
 
     // Param search: random-restart sweeps ranking engine states by edge
     // density (the ParamSearch core is headless; this button drives it).
@@ -707,6 +746,22 @@ public class VoCEnginePanel extends JPanel {
     return entry.params.get(index).value;
   }
 
+  private AudioReactiveBinding buildAudioBinding(EngineEntry entry) {
+    int n = entry.params.size();
+    int[] base = new int[n];
+    int[] min = new int[n];
+    int[] max = new int[n];
+    double[] sens = new double[n];
+    for (int i = 0; i < n; i++) {
+      Param p = entry.params.get(i);
+      base[i] = p.value;
+      min[i] = p.min;
+      max[i] = p.max;
+      sens[i] = i == 0 ? 0.6 : (i == 1 ? 0.4 : 0.3);
+    }
+    return new AudioReactiveBinding(base, min, max, 3, sens, 0.35);
+  }
+
   private void selectEngine(EngineEntry entry) {
     if (entry == null) {
       return;
@@ -729,6 +784,11 @@ public class VoCEnginePanel extends JPanel {
     if (!fluid) {
       metricsBtn.setSelected(false);
     }
+    // Audio-reactive binding follows the engine: rebuild from its rows.
+    if (audioBtn.isSelected()) {
+      audioBinding = buildAudioBinding(entry);
+    }
+    audioBtn.setEnabled(!entry.params.isEmpty());
 
     descriptionLbl.setText("<html><b>" + entry.label + "</b><br>" + entry.description + "</html>");
     descriptionLbl.setToolTipText(entry.description);
