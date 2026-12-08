@@ -26,9 +26,13 @@ import java.util.List;
  * this handles exactly:
  *
  * <pre>
- * request:  {"model":"id","data":[1.0,2.0],"shape":[1,2]}
+ * request:  {"model":"id","data":[1.0,2.0],"shape":[1,2],"params":{"alpha":0.5}}
  * response: {"data":[3.0,4.0],"shape":[1,2]}
  * </pre>
+ *
+ * {@code params} is optional (omitted when empty) so the base contract stays
+ * backward compatible; it carries scalar call options (interpolation alpha,
+ * denoise strength, ...) as string→number.
  *
  * Numbers follow the JSON grammar (incl. exponents); NaN/Infinity are not
  * JSON and are rejected by {@link MlTensor} before encoding. The response
@@ -41,6 +45,10 @@ final class MlJson {
   }
 
   static String encodeRequest(String modelId, MlTensor input) {
+    return encodeRequest(modelId, input, null);
+  }
+
+  static String encodeRequest(String modelId, MlTensor input, java.util.Map<String, Double> params) {
     float[] data = input.data();
     long[] shape = input.shape();
     StringBuilder sb = new StringBuilder(48 + data.length * 12 + shape.length * 8);
@@ -58,7 +66,20 @@ final class MlJson {
       }
       sb.append(shape[i]);
     }
-    sb.append("]}");
+    sb.append(']');
+    if (params != null && !params.isEmpty()) {
+      sb.append(",\"params\":{");
+      boolean first = true;
+      for (java.util.Map.Entry<String, Double> entry : params.entrySet()) {
+        if (!first) {
+          sb.append(',');
+        }
+        first = false;
+        sb.append(quote(entry.getKey())).append(':').append(Double.toString(entry.getValue()));
+      }
+      sb.append('}');
+    }
+    sb.append('}');
     return sb.toString();
   }
 

@@ -17,6 +17,8 @@
 
 package org.jwildfire.ml;
 
+import java.util.Map;
+
 /**
  * Abstraction over a local ML inference backend. Phase 3 TODO: "use a local
  * Python inference RPC bridge (HTTP/JSON) for heavy ML" — the first
@@ -29,13 +31,21 @@ public interface MlBridge extends AutoCloseable {
   boolean isAvailable();
 
   /**
-   * Run inference for a named model.
+   * Run inference for a named model with scalar call options (interpolation
+   * alpha, denoise strength, ...). Implementations without a params channel
+   * may ignore them.
    *
    * @param modelId model registered on the backend (e.g. "rembg", "rife")
    * @param input   validated input tensor
+   * @param params  scalar call options, may be empty (never null)
    * @return the model output as a validated tensor
    */
-  MlTensor infer(String modelId, MlTensor input) throws MlException;
+  MlTensor infer(String modelId, MlTensor input, Map<String, Double> params) throws MlException;
+
+  /** Convenience overload without call options. */
+  default MlTensor infer(String modelId, MlTensor input) throws MlException {
+    return infer(modelId, input, Map.of());
+  }
 
   @Override
   void close();

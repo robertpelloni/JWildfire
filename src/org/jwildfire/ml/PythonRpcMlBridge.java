@@ -22,6 +22,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.Map;
+import java.util.Objects;
 
 /**
  * Local Python inference RPC bridge (HTTP/JSON) — Phase 3 infrastructure per
@@ -85,14 +87,15 @@ public final class PythonRpcMlBridge implements MlBridge {
   }
 
   @Override
-  public MlTensor infer(String modelId, MlTensor input) throws MlException {
+  public MlTensor infer(String modelId, MlTensor input, Map<String, Double> params) throws MlException {
     if (modelId == null || modelId.isBlank()) {
       throw new IllegalArgumentException("modelId required");
     }
     if (input == null) {
       throw new IllegalArgumentException("input == null");
     }
-    String body = MlJson.encodeRequest(modelId, input);
+    Objects.requireNonNull(params, "params == null");
+    String body = MlJson.encodeRequest(modelId, input, params);
     try {
       HttpRequest req = HttpRequest.newBuilder(URI.create(endpoint + "/infer"))
           .timeout(requestTimeout)
