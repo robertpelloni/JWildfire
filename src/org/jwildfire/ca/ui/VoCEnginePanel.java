@@ -22,8 +22,10 @@ import javax.swing.BoxLayout;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
+import javax.swing.JFileChooser;
 import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JSpinner;
 import javax.swing.JToggleButton;
@@ -38,8 +40,12 @@ import java.awt.GridBagLayout;
 import java.awt.Insets;
 import java.awt.event.ActionListener;
 import java.awt.image.BufferedImage;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Properties;
 import java.util.function.Consumer;
 
 /**
@@ -184,6 +190,47 @@ public class VoCEnginePanel extends JPanel {
     controls.add(runBtn);
     controls.add(stepBtn);
     controls.add(randomBtn);
+
+    // Presets persist engine + knob values as .properties: plain-text, diffable,
+    // and loadable without any schema migration (unknown keys are simply ignored).
+    JButton savePresetBtn = new JButton("Save preset");
+    savePresetBtn.setToolTipText("Save the current engine and all parameter values to a preset file.");
+    savePresetBtn.addActionListener(e -> {
+      JFileChooser fc = new JFileChooser();
+      fc.setDialogTitle("Save VoC Engine Lab preset");
+      if (fc.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
+        return;
+      }
+      try (FileOutputStream out = new FileOutputStream(fc.getSelectedFile())) {
+        exportCurrentPreset().store(out, "VoC Engine Lab preset");
+      } catch (IOException ex) {
+        JOptionPane.showMessageDialog(this, "Could not save preset: " + ex.getMessage(),
+            "Save preset", JOptionPane.ERROR_MESSAGE);
+      }
+    });
+    JButton loadPresetBtn = new JButton("Load preset");
+    loadPresetBtn.setToolTipText("Load a preset file: switches to its engine and applies its parameter values.");
+    loadPresetBtn.addActionListener(e -> {
+      JFileChooser fc = new JFileChooser();
+      fc.setDialogTitle("Load VoC Engine Lab preset");
+      if (fc.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
+        return;
+      }
+      Properties props = new Properties();
+      try (FileInputStream in = new FileInputStream(fc.getSelectedFile())) {
+        props.load(in);
+      } catch (IOException ex) {
+        JOptionPane.showMessageDialog(this, "Could not read preset: " + ex.getMessage(),
+            "Load preset", JOptionPane.ERROR_MESSAGE);
+        return;
+      }
+      if (!applyPreset(props)) {
+        JOptionPane.showMessageDialog(this, "Preset does not name a known engine.",
+            "Load preset", JOptionPane.WARNING_MESSAGE);
+      }
+    });
+    controls.add(savePresetBtn);
+    controls.add(loadPresetBtn);
     left.add(controls);
 
     add(left, BorderLayout.WEST);
@@ -350,6 +397,62 @@ public class VoCEnginePanel extends JPanel {
     paramsPanel.revalidate();
     paramsPanel.repaint();
     preview.repaint();
+  }
+
+  /**
+   * Serializes the current engine selection and parameter values to properties.
+   * Kept UI-free (no file dialogs) so tests and future preset libraries can
+   * round-trip presets headlessly.
+   */
+  Properties exportCurrentPreset() {
+    Properties props = new Properties();
+    props.setProperty("engine", current.label);
+    for (Param p : current.params) {
+      props.setProperty("param." + p.label, String.valueOf(p.value));
+    }
+    return props;
+  }
+
+  /**
+   * Applies a preset: switches to its engine (by label) and clamps each stored
+   * value into the parameter's legal range — a hand-edited preset must not push
+   * an engine past the bounds its setter accepts. Unparseable values leave the
+   * previous value in place rather than aborting the whole load.
+   *
+   * @return true if the preset named a known engine and was applied
+   */
+  boolean applyPreset(Properties props) {
+    String label = props.getProperty("engine");
+    if (label == null) {
+      return false;
+    }
+    EngineEntry target = null;
+    for (int i = 0; i < engineCmb.getItemCount(); i++) {
+      if (engineCmb.getItemAt(i).label.equals(label)) {
+        target = engineCmb.getItemAt(i);
+        break;
+      }
+    }
+    if (target == null) {
+      return false;
+    }
+    for (Param p : target.params) {
+      String raw = props.getProperty("param." + p.label);
+      if (raw == null) {
+        continue;
+      }
+      try {
+        int v = Integer.parseInt(raw.trim());
+        p.value = Math.max(p.min, Math.min(p.max, v));
+      } catch (NumberFormatException ex) {
+        // keep the previous value: one corrupt line must not break the load
+      }
+    }
+    engineCmb.setSelectedItem(target);
+    // Explicit re-select: when the combo already showed this engine no action
+    // event fires, so the freshly loaded values would never reach the engine.
+    selectEngine(target);
+    return true;
   }
 
   /** Buffered preview canvas; scales the engine's pixel grid to the panel size. */
