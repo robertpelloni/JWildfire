@@ -41,6 +41,7 @@
                   <Button fx:id="renderBtn" mnemonicParsing="false" onAction="#onRender" text="Render Output" />
                   <Button fx:id="cancelBtn" mnemonicParsing="false" onAction="#onCancel" text="Cancel" />
                   <Button fx:id="interpolateFramesBtn" mnemonicParsing="false" onAction="#onInterpolateFrames" text="Interpolate Frames..." />
+                  <Button fx:id="audioCurvesBtn" mnemonicParsing="false" onAction="#onAudioCurves" text="Audio to Curves..." />
                </children>
             </HBox>
             <ProgressBar fx:id="progressBar" maxWidth="1.7976931348623157E308" progress="0.0" />

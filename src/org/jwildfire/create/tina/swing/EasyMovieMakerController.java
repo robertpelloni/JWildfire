@@ -19,6 +19,8 @@ import org.jwildfire.create.tina.animate.SWFAnimationRenderThreadController;
 import org.jwildfire.create.tina.animate.SequenceOutputType;
 import org.jwildfire.create.tina.animate.XFormScript;
 import org.jwildfire.create.tina.animate.XFormScriptType;
+import org.jwildfire.create.tina.audio.AudioSpectrumService;
+import org.jwildfire.create.tina.audio.SpectrumMotionCurves;
 import org.jwildfire.create.tina.base.Flame;
 import org.jwildfire.create.tina.base.motion.MotionCurve;
 import org.jwildfire.create.tina.io.FlameReader;
@@ -55,6 +57,7 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import javafx.stage.DirectoryChooser;
+import javafx.stage.FileChooser;
 
 public class EasyMovieMakerController implements Initializable, SWFAnimationRenderThreadController {
 
@@ -66,6 +69,7 @@ public class EasyMovieMakerController implements Initializable, SWFAnimationRend
     @FXML private Button renderBtn;
     @FXML private Button cancelBtn;
     @FXML private Button interpolateFramesBtn;
+    @FXML private Button audioCurvesBtn;
     @FXML private ProgressBar progressBar;
 
     @FXML private ListView<String> flamesListView;
@@ -403,6 +407,88 @@ public class EasyMovieMakerController implements Initializable, SWFAnimationRend
                 showAlert(msg);
             });
         }, "movie-frame-interpolation").start();
+    }
+
+    /**
+     * The Easy Movie Maker audio hookup (SpectrumTimeline -> motion curves):
+     * fills script amplitude curves with a recorded audio's band envelope via
+     * {@link SpectrumMotionCurves}. Applies to the selected flame's scripts,
+     * or every flame's scripts when nothing is selected.
+     */
+    @FXML private void onAudioCurves(ActionEvent event) {
+        if (tinaController == null) return;
+        FileChooser fileChooser = new FileChooser();
+        fileChooser.setTitle("Select audio file");
+        fileChooser.getExtensionFilters().addAll(
+                new FileChooser.ExtensionFilter("Audio files (*.wav, *.mp3)", "*.wav", "*.mp3"),
+                new FileChooser.ExtensionFilter("All files", "*.*"));
+        File audioFile = fileChooser.showOpenDialog(audioCurvesBtn.getScene().getWindow());
+        if (audioFile == null) return;
+
+        Dialog<ButtonType> dialog = new Dialog<>();
+        dialog.setTitle("Audio to Curves");
+        dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
+        ComboBox<SpectrumMotionCurves.Band> bandCmb = new ComboBox<>(
+                FXCollections.observableArrayList(SpectrumMotionCurves.Band.values()));
+        bandCmb.getSelectionModel().select(SpectrumMotionCurves.Band.BASS);
+        TextField baseField = new TextField("0.0");
+        TextField gainField = new TextField("1.0");
+        TextField smoothingField = new TextField("0.0");
+        GridPane grid = new GridPane();
+        grid.setHgap(10); grid.setVgap(10);
+        grid.add(new Label("Band:"), 0, 0); grid.add(bandCmb, 1, 0);
+        grid.add(new Label("Base (0..1):"), 0, 1); grid.add(baseField, 1, 1);
+        grid.add(new Label("Gain (0..1):"), 0, 2); grid.add(gainField, 1, 2);
+        grid.add(new Label("Smoothing (0..0.99):"), 0, 3); grid.add(smoothingField, 1, 3);
+        dialog.getDialogPane().setContent(grid);
+        if (dialog.showAndWait().orElse(null) != ButtonType.OK) return;
+
+        final SpectrumMotionCurves.Band band = bandCmb.getValue();
+        final double base, gain, smoothing;
+        try {
+            base = Double.parseDouble(baseField.getText().trim());
+            gain = Double.parseDouble(gainField.getText().trim());
+            smoothing = Double.parseDouble(smoothingField.getText().trim());
+        } catch (NumberFormatException ex) {
+            showAlert("Base, gain and smoothing must be numbers.");
+            return;
+        }
+        // Snapshot on the FX thread before the worker starts - the worker
+        // must not race UI-bound state (the Param-search rule).
+        updateMovieFields();
+        final int fps = (int) Math.round(currMovie.getFramesPerSecond());
+        final List<FlameMoviePart> parts = selectedPart != null
+                ? java.util.Collections.singletonList(selectedPart) : currMovie.getParts();
+        new Thread(() -> {
+            String message;
+            try {
+                AudioSpectrumService service = new AudioSpectrumService();
+                String name = audioFile.getName().toLowerCase();
+                AudioSpectrumService.SpectrumTimeline timeline = name.endsWith(".mp3")
+                        ? service.analyzeMp3(audioFile) : service.analyzeWav(audioFile);
+                List<MotionCurve> curves = new ArrayList<>();
+                for (FlameMoviePart part : parts) {
+                    for (GlobalScript script : part.getGlobalScripts()) {
+                        curves.add(script.getAmplitudeCurve());
+                    }
+                    for (XFormScript script : part.getXFormScripts()) {
+                        curves.add(script.getAmplitudeCurve());
+                    }
+                }
+                for (MotionCurve curve : curves) {
+                    SpectrumMotionCurves.fillCurve(curve, timeline, fps, band, base, gain, smoothing);
+                }
+                message = "Filled " + curves.size() + " script curves from " + timeline.frames.size()
+                        + " audio frames (" + band + ", base " + base + ", gain " + gain + ").";
+            } catch (Exception ex) {
+                message = "Audio hookup failed: " + ex.getMessage();
+            }
+            final String msg = message;
+            Platform.runLater(() -> {
+                refreshScriptUI();
+                showAlert(msg);
+            });
+        }, "audio-curve-fill").start();
     }
 
     private void updateMovieFields() {
