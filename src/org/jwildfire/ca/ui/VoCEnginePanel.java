@@ -361,6 +361,25 @@ public class VoCEnginePanel extends JPanel {
         "Grid-based fluid with a central obstacle; density deviations render blue-white. Click Randomize to drop a new obstacle.",
         new FluidAdapter()));
 
+    VoCEngineAdapters.SphFluidAdapter sph = new VoCEngineAdapters.SphFluidAdapter();
+    EngineEntry sphEntry = new EngineEntry("SPH fluid (particle-based)", "Fluid",
+        "Smoothed-particle hydrodynamics: density/pressure/viscosity forces over a spatial hash. Particles shade blue-to-white by speed.",
+        sph);
+    sphEntry.params.add(new Param("Particles", "Number of fluid particles. 400-1200 keeps the preview interactive.",
+        20, 3000, 50, 800, v -> {
+          sph.setNumParticles(v);
+          sph.init(gridSize, gridSize);
+        }));
+    // Radius/viscosity/gravity are live-tunable (no re-init): the engine
+    // applies them on the next step, so the form binds them directly.
+    sphEntry.params.add(new Param("Radius", "Smoothing radius in pixels (kernel support). Below ~8 the fluid crumbles, above ~24 it smears.",
+        4, 40, 1, 12, v -> ((org.jwildfire.ca.fluid.SphFluidEngine) sph.backend()).setRadius(v)));
+    sphEntry.params.add(new Param("Viscosity x100", "Velocity diffusion as %. 0 = inviscid splash, 50 = honey.",
+        0, 50, 1, 12, v -> ((org.jwildfire.ca.fluid.SphFluidEngine) sph.backend()).setViscosity(v / 100.0f)));
+    sphEntry.params.add(new Param("Gravity", "Downward acceleration in px/step^2. 0 = free-floating cloud, 120 = heavy pour.",
+        0, 200, 5, 40, v -> ((org.jwildfire.ca.fluid.SphFluidEngine) sph.backend()).setGravity(v)));
+    reg.add(sphEntry);
+
     // --- strange attractors ---------------------------------------------------
     reg.add(new EngineEntry("Lorenz attractor", "Attractors",
         "The classic butterfly: chaotic trajectory on a strange attractor (sigma=10, rho=28, beta=8/3).",

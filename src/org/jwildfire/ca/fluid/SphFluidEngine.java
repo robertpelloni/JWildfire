@@ -1,0 +1,210 @@
+package org.jwildfire.ca.fluid;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+
+/**
+ * Smoothed Particle Hydrodynamics (SPH) — particle-based fluid with density,
+ * pressure and viscosity forces (Muller et al. 2003 "Particle-Based Fluid
+ * Simulation for Interactive Applications").
+ *
+ * Force pipeline per step:
+ * 1. density  rho_i = sum_j m * poly6 * (h^2 - r^2)^3
+ * 2. pressure p_i   = k * (rho_i - rho0)   (Tait-free linear EOS is plenty
+ *    for a preview; stiff equations of state need tiny timesteps)
+ * 3. pressure force = -sum_j m * (p_i + p_j) / (2 rho_j) * spiky_grad
+ * 4. viscosity force = mu * sum_j m * (v_j - v_i) / rho_j * visc_laplacian
+ *
+ * Neighbor search uses a uniform spatial hash rebuilt each step: O(n) hashing
+ * plus O(n * k) pair visits beats the O(n^2) all-pairs loop by an order of
+ * magnitude at the particle counts the Engine Lab targets (<= ~2000).
+ *
+ * Bounded box (walls with restitution) rather than torus: real SPH demos show
+ * pooling/sloshing, which needs actual boundaries to be recognizable.
+ */
+public class SphFluidEngine {
+
+  public static class FluidParticle {
+    public float x, y;
+    public float vx, vy;
+    public float fx, fy;
+    public float density;
+    public float pressure;
+
+    public FluidParticle(float x, float y) {
+      this.x = x;
+      this.y = y;
+    }
+  }
+
+  private int width;
+  private int height;
+  private final Random random = new Random();
+  private List<FluidParticle> particles = new ArrayList<>();
+
+  // Tunables (kept close to the paper's interactive-demo values)
+  private float h = 12.0f;            // smoothing radius, pixels
+  private float restDensity = 1.0f;   // rho0
+  private float stiffness = 0.5f;     // gas constant k
+  private float viscosity = 0.12f;    // mu
+  private float gravity = 40.0f;      // px/s^2 equivalent per step
+
+  // Spatial hash: cell index by integer grid of size h
+  private int gw, gh;
+  private int[] cellHead;
+  private int[] nextIdx;
+
+  public void init(int width, int height, int numParticles) {
+    this.width = width;
+    this.height = height;
+    this.particles = new ArrayList<>(numParticles);
+    // Two-thirds height start: lets gravity produce visible falling/sloshing
+    for (int i = 0; i < numParticles; i++) {
+      particles.add(new FluidParticle(
+          0.1f * width + random.nextFloat() * 0.8f * width,
+          0.1f * height + random.nextFloat() * 0.5f * height));
+    }
+    buildHash();
+  }
+
+  /** Re-roll velocities only — positions keep the current fluid body shape. */
+  public void randomize() {
+    for (FluidParticle p : particles) {
+      p.vx = random.nextFloat() * 20.0f - 10.0f;
+      p.vy = random.nextFloat() * 20.0f - 10.0f;
+    }
+  }
+
+  private void buildHash() {
+    gw = Math.max(1, (int) Math.ceil(width / h));
+    gh = Math.max(1, (int) Math.ceil(height / h));
+    cellHead = new int[gw * gh];
+    java.util.Arrays.fill(cellHead, -1);
+    nextIdx = new int[particles.size()];
+    for (int i = 0; i < particles.size(); i++) {
+      FluidParticle p = particles.get(i);
+      int cx = clamp((int) (p.x / h), 0, gw - 1);
+      int cy = clamp((int) (p.y / h), 0, gh - 1);
+      int cell = cy * gw + cx;
+      nextIdx[i] = cellHead[cell];
+      cellHead[cell] = i;
+    }
+  }
+
+  public void step() {
+    buildHash();
+    int n = particles.size();
+
+    // --- density & pressure ---
+    float h2 = h * h;
+    for (int i = 0; i < n; i++) {
+      FluidParticle pi = particles.get(i);
+      float rho = 0;
+      for (int j : neighbors(pi)) {
+        FluidParticle pj = particles.get(j);
+        float dx = pj.x - pi.x;
+        float dy = pj.y - pi.y;
+        float r2 = dx * dx + dy * dy;
+        if (r2 < h2) {
+          // poly6 kernel, mass folded into constants (m = 1)
+          float diff = h2 - r2;
+          rho += diff * diff * diff;
+        }
+      }
+      pi.density = rho * 315.0f / (64.0f * (float) Math.PI * (float) Math.pow(h, 9));
+      pi.pressure = stiffness * (pi.density - restDensity);
+    }
+
+    // --- forces ---
+    for (int i = 0; i < n; i++) {
+      FluidParticle pi = particles.get(i);
+      float px = 0, py = gravity * pi.density;
+      for (int j : neighbors(pi)) {
+        if (j == i) {
+          continue;
+        }
+        FluidParticle pj = particles.get(j);
+        float dx = pj.x - pi.x;
+        float dy = pj.y - pi.y;
+        float r2 = dx * dx + dy * dy;
+        if (r2 >= h2 || r2 == 0) {
+          continue;
+        }
+        float r = (float) Math.sqrt(r2);
+        // Spiky gradient magnitude: -45/(pi h^6) * (h-r)^2
+        float grad = -45.0f / ((float) Math.PI * (float) Math.pow(h, 6)) * (h - r) * (h - r);
+        float pterm = (pi.pressure + pj.pressure) / (2.0f * Math.max(0.01f, pj.density));
+        px += pterm * grad * dx / r;
+        py += pterm * grad * dy / r;
+        // Viscosity Laplacian: 45/(pi h^6) * (h-r)
+        float lap = 45.0f / ((float) Math.PI * (float) Math.pow(h, 6)) * (h - r);
+        px += viscosity * (pj.vx - pi.vx) / Math.max(0.01f, pj.density) * lap;
+        py += viscosity * (pj.vy - pi.vy) / Math.max(0.01f, pj.density) * lap;
+      }
+      pi.fx = px;
+      pi.fy = py;
+    }
+
+    // --- integrate + walls ---
+    float dt = 0.4f;
+    for (int i = 0; i < n; i++) {
+      FluidParticle p = particles.get(i);
+      p.vx += p.fx * dt / Math.max(0.01f, p.density);
+      p.vy += p.fy * dt / Math.max(0.01f, p.density);
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      // Walls with restitution 0.4 — enough bounce to read as fluid, not glue
+      if (p.x < 0) { p.x = 0; p.vx = -p.vx * 0.4f; }
+      if (p.x >= width) { p.x = width - 0.01f; p.vx = -p.vx * 0.4f; }
+      if (p.y < 0) { p.y = 0; p.vy = -p.vy * 0.4f; }
+      if (p.y >= height) { p.y = height - 0.01f; p.vy = -p.vy * 0.4f; }
+    }
+  }
+
+  /** Particle indices in pi's own + 8 neighbor hash cells. */
+  private Iterable<Integer> neighbors(FluidParticle pi) {
+    List<Integer> out = new ArrayList<>();
+    int cx = clamp((int) (pi.x / h), 0, gw - 1);
+    int cy = clamp((int) (pi.y / h), 0, gh - 1);
+    for (int dy = -1; dy <= 1; dy++) {
+      for (int dx = -1; dx <= 1; dx++) {
+        int nx = cx + dx, ny = cy + dy;
+        if (nx < 0 || ny < 0 || nx >= gw || ny >= gh) {
+          continue;
+        }
+        for (int i = cellHead[ny * gw + nx]; i != -1; i = nextIdx[i]) {
+          out.add(i);
+        }
+      }
+    }
+    return out;
+  }
+
+  private static int clamp(int v, int lo, int hi) {
+    return v < lo ? lo : Math.min(hi, v);
+  }
+
+  public List<FluidParticle> getParticles() {
+    return particles;
+  }
+
+  /** Live-tunable: smoothing radius (8-24 px typical). */
+  public void setRadius(float h) {
+    this.h = Math.max(4.0f, h);
+  }
+
+  /** Live-tunable: viscosity (0 = inviscid splash, 0.5 = honey). */
+  public void setViscosity(float viscosity) {
+    this.viscosity = Math.max(0.0f, viscosity);
+  }
+
+  /** Live-tunable: downward gravity (0 = free-floating cloud, 120 = heavy pour). */
+  public void setGravity(float gravity) {
+    this.gravity = gravity;
+  }
+
+  public String getName() {
+    return "SPH Fluid (particle-based)";
+  }
+}

@@ -6,6 +6,7 @@ import org.jwildfire.ca.abm.BoidEngine;
 import org.jwildfire.ca.abm.ParticleLifeEngine;
 import org.jwildfire.ca.abm.PhysarumEngine;
 import org.jwildfire.ca.fluid.LatticeBoltzmannEngine;
+import org.jwildfire.ca.fluid.SphFluidEngine;
 import org.jwildfire.ca.math.AttractorEngine;
 
 /**
@@ -461,6 +462,67 @@ public final class VoCEngineAdapters {
         if (y < 0) y += height;
         float hue = (p.type % Math.max(2, types)) / (float) Math.max(2, types);
         out[y * width + x] = 0xFF000000 | (java.awt.Color.HSBtoRGB(hue, 0.85f, 1.0f) & 0xFFFFFF);
+      }
+      return out;
+    }
+
+    @Override
+    public Object backend() {
+      return engine;
+    }
+  }
+
+  // ---------------------------------------------------------------- SPH fluid
+
+  /**
+   * Renders {@link SphFluidEngine} particles colored by speed (blue = slow,
+   * white = fast) so the flow structure — sloshing fronts, jets, still pools —
+   * is visible at a glance. Density-based shading alone reads flat in motion.
+   */
+  public static final class SphFluidAdapter implements VoCEngineAdapter {
+    private final SphFluidEngine engine = new SphFluidEngine();
+    private int width;
+    private int height;
+    private int numParticles = 800;
+
+    public void setNumParticles(int numParticles) {
+      this.numParticles = Math.max(20, numParticles);
+    }
+
+    @Override
+    public String getName() {
+      return engine.getName();
+    }
+
+    @Override
+    public void init(int width, int height) {
+      this.width = width;
+      this.height = height;
+      engine.init(width, height, numParticles);
+    }
+
+    @Override
+    public void tick() {
+      engine.step();
+    }
+
+    @Override
+    public void randomize() {
+      engine.randomize();
+    }
+
+    @Override
+    public int[] getArgb() {
+      int[] out = new int[width * height];
+      java.util.Arrays.fill(out, 0xFF0A1428);
+      for (SphFluidEngine.FluidParticle p : engine.getParticles()) {
+        int x = (int) p.x % width;
+        int y = (int) p.y % height;
+        if (x < 0) x += width;
+        if (y < 0) y += height;
+        float speed = (float) Math.sqrt(p.vx * p.vx + p.vy * p.vy);
+        int v = clamp255(speed * 12.0f);
+        out[y * width + x] = 0xFF000000 | (v / 3 << 16) | (v / 2 << 8) | (0x80 + v / 2);
       }
       return out;
     }

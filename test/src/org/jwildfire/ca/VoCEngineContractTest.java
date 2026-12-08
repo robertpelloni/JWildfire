@@ -1,6 +1,7 @@
 package org.jwildfire.ca;
 
 import org.jwildfire.ca.abm.ParticleLifeEngine;
+import org.jwildfire.ca.fluid.SphFluidEngine;
 import org.jwildfire.ca.ui.VoCEngineAdapters;
 import org.jwildfire.ca.ui.VoCEngineAdapters.VoCEngineAdapter;
 import org.junit.jupiter.api.Test;
@@ -178,5 +179,35 @@ public class VoCEngineContractTest {
       }
     }
     assertTrue(anyMarked, "attractor trace projected into the viewport");
+  }
+
+  @Test
+  public void testSphFluidContract() {
+    VoCEngineAdapters.SphFluidAdapter engine = new VoCEngineAdapters.SphFluidAdapter();
+    engine.setNumParticles(120);
+    engine.init(W, H);
+    for (int i = 0; i < 10; i++) {
+      engine.tick();
+    }
+    assertEquals(W * H, engine.getArgb().length, "SPH buffer is width*height");
+
+    // SPH uses a bounded box (walls with restitution), not a torus: every
+    // particle must remain inside [0,W) x [0,H) after integration.
+    SphFluidEngine raw = (SphFluidEngine) engine.backend();
+    for (SphFluidEngine.FluidParticle p : raw.getParticles()) {
+      assertTrue(p.x >= 0 && p.x < W, "fluid particle x inside walls");
+      assertTrue(p.y >= 0 && p.y < H, "fluid particle y inside walls");
+    }
+
+    // randomize() re-rolls velocities without changing the buffer geometry
+    engine.randomize();
+    assertEquals(W * H, engine.getArgb().length, "buffer survives randomize");
+
+    // Live-tunable knobs accept their ranges without corrupting state
+    raw.setRadius(20);
+    raw.setViscosity(0.4f);
+    raw.setGravity(120);
+    engine.tick();
+    assertEquals(W * H, engine.getArgb().length, "buffer stable after retune");
   }
 }
