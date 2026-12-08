@@ -31,6 +31,11 @@ public class AudioCapture {
         listeners.remove(listener);
     }
 
+    /** For tests/diagnostics: how many consumers are on the bus. */
+    public int getListenerCount() {
+        return listeners.size();
+    }
+
     public List<Mixer.Info> getCaptureDevices() {
         List<Mixer.Info> devices = new ArrayList<>();
         Mixer.Info[] mixerInfos = AudioSystem.getMixerInfo();
