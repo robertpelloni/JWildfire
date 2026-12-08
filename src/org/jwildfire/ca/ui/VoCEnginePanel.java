@@ -415,8 +415,8 @@ public class VoCEnginePanel extends JPanel {
         new FluidAdapter()));
 
     VoCEngineAdapters.SphFluidAdapter sph = new VoCEngineAdapters.SphFluidAdapter();
-    EngineEntry sphEntry = new EngineEntry("SPH fluid (particle-based)", "Fluid",
-        "Smoothed-particle hydrodynamics: density/pressure/viscosity forces over a spatial hash. Particles shade blue-to-white by speed.",
+    EngineEntry sphEntry = new EngineEntry("SPH fluid (two miscible phases)", "Fluid",
+        "Smoothed-particle hydrodynamics: density/pressure/viscosity forces over a spatial hash. Two miscible fluids (blue + amber) of different weight blend via the Mixing knob.",
         sph);
     sphEntry.params.add(new Param("Particles", "Number of fluid particles. 400-1200 keeps the preview interactive.",
         20, 3000, 50, 800, v -> {
@@ -431,6 +431,8 @@ public class VoCEnginePanel extends JPanel {
         0, 50, 1, 12, v -> ((org.jwildfire.ca.fluid.SphFluidEngine) sph.backend()).setViscosity(v / 100.0f)));
     sphEntry.params.add(new Param("Gravity", "Downward acceleration in px/step^2. 0 = free-floating cloud, 120 = heavy pour.",
         0, 200, 5, 40, v -> ((org.jwildfire.ca.fluid.SphFluidEngine) sph.backend()).setGravity(v)));
+    sphEntry.params.add(new Param("Mixing x100", "Unlike-phase cohesion as %. 0 = two fluids pass through each other, 100 = heavy blending.",
+        0, 100, 5, 15, v -> ((org.jwildfire.ca.fluid.SphFluidEngine) sph.backend()).setMixing(v / 100.0f)));
     reg.add(sphEntry);
 
     // --- 3D LBM ---------------------------------------------------------------

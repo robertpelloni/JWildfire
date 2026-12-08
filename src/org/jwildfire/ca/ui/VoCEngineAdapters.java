@@ -647,9 +647,11 @@ public final class VoCEngineAdapters {
   // ---------------------------------------------------------------- SPH fluid
 
   /**
-   * Renders {@link SphFluidEngine} particles colored by speed (blue = slow,
-   * white = fast) so the flow structure — sloshing fronts, jets, still pools —
-   * is visible at a glance. Density-based shading alone reads flat in motion.
+   * Renders {@link SphFluidEngine} particles with a per-phase hue (phase A
+   * blue, phase B amber) brightened by speed (slow = deep hue, fast = white)
+   * so the flow structure AND the mixing layer between the two fluids are
+   * visible at a glance. Density-based shading alone reads flat in motion;
+   * one hue alone hides which fluid is which.
    */
   public static final class SphFluidAdapter implements VoCEngineAdapter {
     private final SphFluidEngine engine = new SphFluidEngine();
@@ -694,7 +696,15 @@ public final class VoCEngineAdapters {
         if (y < 0) y += height;
         float speed = (float) Math.sqrt(p.vx * p.vx + p.vy * p.vy);
         int v = clamp255(speed * 12.0f);
-        out[y * width + x] = 0xFF000000 | (v / 3 << 16) | (v / 2 << 8) | (0x80 + v / 2);
+        if (p.phase == 0) {
+          // Phase A: blue -> white with speed (the original single-phase look)
+          out[y * width + x] = 0xFF000000 | (v / 3 << 16) | (v / 2 << 8) | (0x80 + v / 2);
+        }
+        else {
+          // Phase B: amber -> white with speed — the hue split is what makes
+          // the miscible-mixing layer readable in the preview
+          out[y * width + x] = 0xFF000000 | ((0x80 + v / 2) << 16) | ((0x50 + v / 2) << 8) | (v / 3);
+        }
       }
       return out;
     }

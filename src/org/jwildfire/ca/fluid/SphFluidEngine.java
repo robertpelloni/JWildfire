@@ -22,6 +22,14 @@ import java.util.Random;
  *
  * Bounded box (walls with restitution) rather than torus: real SPH demos show
  * pooling/sloshing, which needs actual boundaries to be recognizable.
+ *
+ * **Multiphase (v1.0.59):** particles carry a phase tag (0/1) and each phase
+ * has its own rest density, stiffness and viscosity — two miscible fluids of
+ * different weight that still share one pressure field. Unlike phases get an
+ * extra cohesion term scaled by `mixing` (0 = independent fluids passing
+ * through each other, 1 = strongly blended). Mass stays m = 1 for both
+ * phases; the weight difference lives in the per-phase rest density, which
+ * is what actually drives buoyant separation (oil-water style layering).
  */
 public class SphFluidEngine {
 
@@ -31,10 +39,16 @@ public class SphFluidEngine {
     public float fx, fy;
     public float density;
     public float pressure;
+    public int phase;
 
     public FluidParticle(float x, float y) {
+      this(x, y, 0);
+    }
+
+    public FluidParticle(float x, float y, int phase) {
       this.x = x;
       this.y = y;
+      this.phase = phase;
     }
   }
 
@@ -43,11 +57,13 @@ public class SphFluidEngine {
   private final Random random = new Random();
   private List<FluidParticle> particles = new ArrayList<>();
 
-  // Tunables (kept close to the paper's interactive-demo values)
+  // Tunables (kept close to the paper's interactive-demo values).
+  // Per-phase arrays indexed by particle phase (0/1).
   private float h = 12.0f;            // smoothing radius, pixels
-  private float restDensity = 1.0f;   // rho0
-  private float stiffness = 0.5f;     // gas constant k
-  private float viscosity = 0.12f;    // mu
+  private final float[] restDensity = new float[] { 1.0f, 1.25f };  // rho0 (phase 1 heavier)
+  private final float[] stiffness = new float[] { 0.5f, 0.6f };     // gas constant k
+  private final float[] viscosity = new float[] { 0.12f, 0.2f };    // mu
+  private float mixing = 0.15f;       // unlike-phase cohesion (0..1)
   private float gravity = 40.0f;      // px/s^2 equivalent per step
 
   // Spatial hash: cell index by integer grid of size h
@@ -56,6 +72,12 @@ public class SphFluidEngine {
   private int[] nextIdx;
 
   public void init(int width, int height, int numParticles) {
+    // Even phase split by default: the two-phase look is the point now.
+    init(width, height, numParticles, 0.5f);
+  }
+
+  /** phase1Fraction: fraction of particles tagged phase 1 (0 = single-phase). */
+  public void init(int width, int height, int numParticles, float phase1Fraction) {
     this.width = width;
     this.height = height;
     this.particles = new ArrayList<>(numParticles);
@@ -63,7 +85,8 @@ public class SphFluidEngine {
     for (int i = 0; i < numParticles; i++) {
       particles.add(new FluidParticle(
           0.1f * width + random.nextFloat() * 0.8f * width,
-          0.1f * height + random.nextFloat() * 0.5f * height));
+          0.1f * height + random.nextFloat() * 0.5f * height,
+          random.nextFloat() < phase1Fraction ? 1 : 0));
     }
     buildHash();
   }
@@ -113,7 +136,9 @@ public class SphFluidEngine {
         }
       }
       pi.density = rho * 315.0f / (64.0f * (float) Math.PI * (float) Math.pow(h, 9));
-      pi.pressure = stiffness * (pi.density - restDensity);
+      // Per-phase EOS: same linear form, own rho0/k so the phases separate by
+      // weight while still sharing one pressure field.
+      pi.pressure = stiffness[pi.phase] * (pi.density - restDensity[pi.phase]);
     }
 
     // --- forces ---
@@ -137,10 +162,19 @@ public class SphFluidEngine {
         float pterm = (pi.pressure + pj.pressure) / (2.0f * Math.max(0.01f, pj.density));
         px += pterm * grad * dx / r;
         py += pterm * grad * dy / r;
-        // Viscosity Laplacian: 45/(pi h^6) * (h-r)
+        // Viscosity Laplacian: 45/(pi h^6) * (h-r); per-pair mu = mean of the
+        // two phases' viscosities (symmetric, so momentum stays conservative)
+        float mu = 0.5f * (viscosity[pi.phase] + viscosity[pj.phase]);
         float lap = 45.0f / ((float) Math.PI * (float) Math.pow(h, 6)) * (h - r);
-        px += viscosity * (pj.vx - pi.vx) / Math.max(0.01f, pj.density) * lap;
-        py += viscosity * (pj.vy - pi.vy) / Math.max(0.01f, pj.density) * lap;
+        px += mu * (pj.vx - pi.vx) / Math.max(0.01f, pj.density) * lap;
+        py += mu * (pj.vy - pi.vy) / Math.max(0.01f, pj.density) * lap;
+        // Unlike-phase cohesion (miscible mixing): pulls the two fluids into
+        // each other so they interpenetrate and blend instead of passing by.
+        if (pi.phase != pj.phase && mixing > 0) {
+          float coh = mixing * (h - r);
+          px += coh * dx / r;
+          py += coh * dy / r;
+        }
       }
       pi.fx = px;
       pi.fy = py;
@@ -194,9 +228,16 @@ public class SphFluidEngine {
     this.h = Math.max(4.0f, h);
   }
 
-  /** Live-tunable: viscosity (0 = inviscid splash, 0.5 = honey). */
+  /** Live-tunable: viscosity applied to BOTH phases (0 = inviscid splash, 0.5 = honey). */
   public void setViscosity(float viscosity) {
-    this.viscosity = Math.max(0.0f, viscosity);
+    float v = Math.max(0.0f, viscosity);
+    this.viscosity[0] = v;
+    this.viscosity[1] = v * 1.6f; // phase 1 stays syrupier than phase 0
+  }
+
+  /** Live-tunable: unlike-phase cohesion (0 = fluids pass through, 1 = heavy blending). */
+  public void setMixing(float mixing) {
+    this.mixing = Math.min(1.0f, Math.max(0.0f, mixing));
   }
 
   /** Live-tunable: downward gravity (0 = free-floating cloud, 120 = heavy pour). */

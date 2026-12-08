@@ -289,4 +289,39 @@ public class VoCEngineContractTest {
     engine.tick();
     assertEquals(W * H, engine.getArgb().length, "buffer stable after retune");
   }
+
+  @Test
+  public void testMultiphaseSphContract() {
+    VoCEngineAdapters.SphFluidAdapter engine = new VoCEngineAdapters.SphFluidAdapter();
+    engine.setNumParticles(200);
+    engine.init(W, H);
+    SphFluidEngine raw = (SphFluidEngine) engine.backend();
+    for (int i = 0; i < 10; i++) {
+      engine.tick();
+    }
+    assertEquals(W * H, engine.getArgb().length, "SPH buffer is width*height");
+
+    // Both phases present (default 50/50 split), all particles bounded, and
+    // densities stay finite/positive through the per-phase EOS
+    int phase0 = 0, phase1 = 0;
+    for (SphFluidEngine.FluidParticle p : raw.getParticles()) {
+      assertTrue(p.x >= 0 && p.x < W, "particle x in bounds");
+      assertTrue(p.y >= 0 && p.y < H, "particle y in bounds");
+      assertTrue(Float.isFinite(p.density) && p.density > 0, "density finite and positive");
+      assertTrue(p.phase == 0 || p.phase == 1, "phase tag in {0,1}");
+      if (p.phase == 0) {
+        phase0++;
+      }
+      else {
+        phase1++;
+      }
+    }
+    assertTrue(phase0 > 0 && phase1 > 0, "both phases present after default split");
+
+    // Live-tunable mixing/viscosity accept their ranges without corrupting state
+    raw.setMixing(0.8f);
+    raw.setViscosity(0.4f);
+    engine.tick();
+    assertEquals(W * H, engine.getArgb().length, "buffer stable after retune");
+  }
 }
