@@ -303,6 +303,77 @@ public class VoCEnginePanel extends JPanel {
     });
     controls.add(paramSearchBtn);
 
+    // Share code: compact URL-safe serialization of engine + params (ParamShare
+    // core is headless; these two buttons drive it).
+    JButton shareCodeBtn = new JButton("Share code");
+    shareCodeBtn.setToolTipText("Serialize the current engine and parameter values into a compact URL-safe code (copyable).");
+    shareCodeBtn.addActionListener(e -> {
+      if (current == null) {
+        return;
+      }
+      int[] values = new int[current.params.size()];
+      for (int i = 0; i < values.length; i++) {
+        values[i] = current.params.get(i).value;
+      }
+      String code = ParamShare.encode(current.label, values);
+      javax.swing.JTextField codeField = new javax.swing.JTextField(code);
+      codeField.setEditable(false);
+      codeField.selectAll();
+      int choice = JOptionPane.showConfirmDialog(this, codeField, "Share code",
+          JOptionPane.OK_CANCEL_OPTION, JOptionPane.INFORMATION_MESSAGE);
+      if (choice == JOptionPane.OK_OPTION) {
+        try {
+          java.awt.Toolkit.getDefaultToolkit().getSystemClipboard()
+              .setContents(new java.awt.datatransfer.StringSelection(code), null);
+        } catch (RuntimeException ex) {
+          // clipboard unavailable (headless/remote) - the dialog text is selectable
+        }
+      }
+    });
+    JButton loadCodeBtn = new JButton("Load code");
+    loadCodeBtn.setToolTipText("Apply a share code: switches to its engine and applies its parameter values (clamped).");
+    loadCodeBtn.addActionListener(e -> {
+      String code = JOptionPane.showInputDialog(this, "Paste a share code:", "Load code",
+          JOptionPane.QUESTION_MESSAGE);
+      if (code == null || code.trim().isEmpty()) {
+        return;
+      }
+      ParamShare.Decoded decoded;
+      try {
+        decoded = ParamShare.decode(code);
+      } catch (IllegalArgumentException ex) {
+        JOptionPane.showMessageDialog(this, ex.getMessage(), "Load code", JOptionPane.WARNING_MESSAGE);
+        return;
+      }
+      EngineEntry target = null;
+      for (int i = 0; i < engineCmb.getItemCount(); i++) {
+        if (engineCmb.getItemAt(i).label.equals(decoded.engineLabel)) {
+          target = engineCmb.getItemAt(i);
+          break;
+        }
+      }
+      if (target == null) {
+        JOptionPane.showMessageDialog(this, "Code does not name a known engine.",
+            "Load code", JOptionPane.WARNING_MESSAGE);
+        return;
+      }
+      // Same grace as presets: missing values keep defaults, extras ignored,
+      // every value clamped into its row's legal range before applying.
+      for (int i = 0; i < target.params.size(); i++) {
+        if (i >= decoded.values.length) {
+          break;
+        }
+        Param p = target.params.get(i);
+        p.value = Math.max(p.min, Math.min(p.max, decoded.values[i]));
+        p.apply.accept(p.value);
+      }
+      engineCmb.setSelectedItem(target);
+      selectEngine(target);
+      preview.repaint();
+    });
+    controls.add(shareCodeBtn);
+    controls.add(loadCodeBtn);
+
     // Presets persist engine + knob values as .properties: plain-text, diffable,
     // and loadable without any schema migration (unknown keys are simply ignored).
     JButton savePresetBtn = new JButton("Save preset");
