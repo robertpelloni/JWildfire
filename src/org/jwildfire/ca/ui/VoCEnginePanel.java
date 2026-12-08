@@ -119,6 +119,7 @@ public class VoCEnginePanel extends JPanel {
   private EngineEntry current;
 
   private final JToggleButton heatmapBtn = new JToggleButton("False-color field");
+  private final JToggleButton metricsBtn = new JToggleButton("Metrics");
 
   public VoCEnginePanel() {
     setLayout(new BorderLayout(8, 8));
@@ -206,6 +207,9 @@ public class VoCEnginePanel extends JPanel {
       }
     });
     controls.add(heatmapBtn);
+    metricsBtn.setToolTipText("Overlay live fluid metrics (mean/max speed, mid-channel throughput) on the preview. Fluid engines only.");
+    metricsBtn.addActionListener(e -> preview.repaint());
+    controls.add(metricsBtn);
 
     // Param search: random-restart sweeps ranking engine states by edge
     // density (the ParamSearch core is headless; this button drives it).
@@ -717,6 +721,14 @@ public class VoCEnginePanel extends JPanel {
     boolean fieldCapable = entry.adapter instanceof FieldView;
     heatmapBtn.setEnabled(fieldCapable);
     heatmapBtn.setSelected(fieldCapable && ((FieldView) entry.adapter).isHeatmap());
+    // Metrics overlay is fluid-only (LBM velocity field or SPH particles).
+    Object be = entry.adapter.backend();
+    boolean fluid = be instanceof org.jwildfire.ca.fluid.LatticeBoltzmannEngine
+        || be instanceof org.jwildfire.ca.fluid.SphFluidEngine;
+    metricsBtn.setEnabled(fluid);
+    if (!fluid) {
+      metricsBtn.setSelected(false);
+    }
 
     descriptionLbl.setText("<html><b>" + entry.label + "</b><br>" + entry.description + "</html>");
     descriptionLbl.setToolTipText(entry.description);
@@ -833,6 +845,28 @@ public class VoCEnginePanel extends JPanel {
       BufferedImage img = new BufferedImage(side, side, BufferedImage.TYPE_INT_RGB);
       img.setRGB(0, 0, side, side, argb, 0, side);
       g.drawImage(img, 0, 0, getWidth(), getHeight(), null);
+      if (metricsBtn.isSelected()) {
+        Object backend = current.adapter.backend();
+        org.jwildfire.ca.fluid.FluidMetrics metrics = null;
+        if (backend instanceof org.jwildfire.ca.fluid.LatticeBoltzmannEngine) {
+          org.jwildfire.ca.fluid.LatticeBoltzmannEngine lbm =
+              (org.jwildfire.ca.fluid.LatticeBoltzmannEngine) backend;
+          metrics = org.jwildfire.ca.fluid.FluidMetrics.fromVelocityField(lbm.getVelocity(), side, side);
+        }
+        else if (backend instanceof org.jwildfire.ca.fluid.SphFluidEngine) {
+          metrics = org.jwildfire.ca.fluid.FluidMetrics.fromParticles(
+              ((org.jwildfire.ca.fluid.SphFluidEngine) backend).getParticles(), side);
+        }
+        if (metrics != null) {
+          String line = String.format("mean %.2f  max %.2f  flux %.2f",
+              metrics.meanSpeed, metrics.maxSpeed, metrics.throughput);
+          g.setColor(new Color(0x10, 0x18, 0x28));
+          g.fillRect(4, getHeight() - 22, 250, 18);
+          g.setColor(new Color(0x7F, 0xD8, 0xFF));
+          g.setFont(new java.awt.Font(java.awt.Font.MONOSPACED, java.awt.Font.PLAIN, 11));
+          g.drawString(line, 8, getHeight() - 9);
+        }
+      }
     }
   }
 }
