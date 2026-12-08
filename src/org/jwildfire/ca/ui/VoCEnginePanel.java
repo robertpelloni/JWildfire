@@ -832,6 +832,19 @@ public class VoCEnginePanel extends JPanel {
    * Kept UI-free (no file dialogs) so tests and future preset libraries can
    * round-trip presets headlessly.
    */
+  /** Current engine label (for gallery/tooling). */
+  String currentEngineLabel() {
+    return current == null ? "" : current.label;
+  }
+
+  /** Ticks the current engine N times and returns its ARGB buffer. */
+  int[] tickAndGetArgb(int steps) {
+    for (int i = 0; i < steps; i++) {
+      current.adapter.tick();
+    }
+    return current.adapter.getArgb();
+  }
+
   Properties exportCurrentPreset() {
     Properties props = new Properties();
     props.setProperty("engine", current.label);
