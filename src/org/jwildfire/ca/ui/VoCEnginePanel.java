@@ -599,6 +599,57 @@ public class VoCEnginePanel extends JPanel {
     });
     controls.add(savePresetBtn);
     controls.add(loadPresetBtn);
+
+    // VoC-format presets (Examples/Data/*.HPM, *.BOI): the "fields that map
+    // cleanly" bridge - Hodgepodge K1/K2/G and the Boids flocking knobs come
+    // across with their documented integer scaling; unmapped VoC fields are
+    // dropped rather than invented (see VoCPresetBridge).
+    JButton vocImportBtn = new JButton("VoC import...");
+    vocImportBtn.setToolTipText("Import a VoC preset file (.HPM Hodgepodge, .BOI Boids): switches engine and applies the cleanly-mapped fields.");
+    vocImportBtn.addActionListener(e -> {
+      JFileChooser fc = new JFileChooser();
+      fc.setDialogTitle("Import VoC preset (.HPM, .BOI)");
+      if (fc.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
+        return;
+      }
+      java.io.File vocFile = fc.getSelectedFile();
+      try {
+        String text = new String(java.nio.file.Files.readAllBytes(vocFile.toPath()),
+            java.nio.charset.StandardCharsets.UTF_8);
+        java.util.Map<String, String> settings = VoCPresetBridge.parseSettings(text);
+        Properties props = VoCPresetBridge.toEnginePreset(
+            VoCPresetBridge.engineForFile(vocFile.getName()),
+            VoCPresetBridge.fieldsForFile(vocFile.getName()), settings);
+        if (!applyPreset(props)) {
+          JOptionPane.showMessageDialog(this, "Preset does not name a known engine.",
+              "VoC import", JOptionPane.WARNING_MESSAGE);
+        }
+      } catch (IOException | RuntimeException ex) {
+        JOptionPane.showMessageDialog(this, "Could not import VoC preset: " + ex.getMessage(),
+            "VoC import", JOptionPane.ERROR_MESSAGE);
+      }
+    });
+    JButton vocExportBtn = new JButton("VoC export...");
+    vocExportBtn.setToolTipText("Export the current engine and parameter values as a VoC preset (.HPM/.BOI - mapped fields only). Name the file with the matching extension.");
+    vocExportBtn.addActionListener(e -> {
+      JFileChooser fc = new JFileChooser();
+      fc.setDialogTitle("Export as VoC preset (name it .HPM or .BOI)");
+      if (fc.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
+        return;
+      }
+      java.io.File vocFile = fc.getSelectedFile();
+      try {
+        String text = VoCPresetBridge.toVocSettings(
+            exportCurrentPreset(), VoCPresetBridge.fieldsForFile(vocFile.getName()));
+        java.nio.file.Files.write(vocFile.toPath(),
+            text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+      } catch (IOException | RuntimeException ex) {
+        JOptionPane.showMessageDialog(this, "Could not export VoC preset: " + ex.getMessage(),
+            "VoC export", JOptionPane.ERROR_MESSAGE);
+      }
+    });
+    controls.add(vocImportBtn);
+    controls.add(vocExportBtn);
     controls.add(exportObjBtn);
     left.add(controls);
 
