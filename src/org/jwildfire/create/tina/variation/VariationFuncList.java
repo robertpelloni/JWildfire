@@ -170,6 +170,7 @@ VariationFuncList {
     registerVariationFunc(Polar2Func.class);
     registerVariationFunc(Popcorn2Func.class);
     registerVariationFunc(Secant2Func.class);
+    registerVariationFunc(SecantFunc.class);
     registerVariationFunc(NgonFunc.class);
     registerVariationFunc(EpispiralWFFunc.class);
     registerVariationFunc(RoseWFFunc.class);

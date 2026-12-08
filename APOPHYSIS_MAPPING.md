@@ -26,8 +26,8 @@ registered in `VariationFuncList.java`. Ingestion targets that list.
 - **38 of 41** apophysis formulas share an exact (case-folded) name with a
   JWildfire `*Func`.
 - **3** apophysis names have no exact JWildfire counterpart: Moebius, Move,
-  Secant — all three have near-coverage (see review below). The true gap is
-  likely 0-2 formulas after per-formula math review.
+  Secant — dispositions resolved 2026-12-08 (v1.0.75, see the table below:
+  two covered, one ingested as `SecantFunc`). True gap closed.
 
 ## Shared formulas (38, exact name match)
 
@@ -44,11 +44,19 @@ ingestion checklist.
 
 ## Apophysis-only names (3) with near-coverage review
 
-| Apophysis | JWildfire near-coverage | Disposition |
+**Dispositions resolved 2026-12-08 (v1.0.75)** by direct source comparison:
+
+| Apophysis | JWildfire near-coverage | Disposition (settled) |
 |---|---|---|
-| Moebius | `mobius`, `mobiusn`, `mobius3dwithinverse`, `mobiusdragon3d`, `mobiq`, `mobiqn`, `dc_moebiuslog`, `prepostmobius` | Compare the Apophysis-J Moebius parameterization against `MobiusFunc`; ingest only if the math differs materially. |
-| Secant | `secant2` | Check whether Apophysis-J Secant is the base case of `Secant2Func`; if so, document the equivalence here — otherwise ingest a `SecantFunc`. |
-| Move | `shift`, `hypershift`, plus the affine pre/post translation params | Pure translation: no formula ingestion needed. Note in preset docs that Apophysis "Move" maps to the affine transform. |
+| Moebius | `mobius`, `mobiusn`, `mobius3dwithinverse`, `mobiusdragon3d`, `mobiq`, `mobiqn`, `dc_moebiuslog`, `prepostmobius` | **Covered (superset), not ingested.** `MobiusFunc` implements the standard complex map z→(az+b)/(cz+d) with full complex coefficients (8 real params; real-coefficient case is the strict subset). The apophysis-j 4-param transcription deviates from the standard map — `fpx` uses `−a·y·d2` where the standard has `+`, and `fpy` uses `a·x·b·d2` where the standard has `(a·x+b)·d2` — which reads as port bugs, not a variant worth reproducing. |
+| Secant | `secant2` | **Gap → INGESTED as `SecantFunc` (v1.0.75).** `Secant2Func`'s own comment calls it a "fixed version of secant": it rescales y by the amount and shifts by ±1. The original formula (x' += w·x; y' += 1/cos(w·\|z\|)) was missing and is now ported faithfully with a contract test. |
+| Move | `shift`, `hypershift`, plus the affine pre/post translation params | **Covered by affine transform, not ingested.** `Move(x,y)` is exactly the additive translation weight·(x,y), which the xform's post-affine translation expresses as postX = w·x, postY = w·y. Documented for preset conversion tooling. |
+
+### Same-name spot checks (2026-12-08)
+
+- **Lazysusan:** exact structural equivalent (center offset, radius = amount = weight, spin + twist·(radius−r) rotation, radial rescale) — JWildfire's comment credits the Apophysis Plugin Pack.
+- **Popcorn2:** exact equivalent (`x + x0·sin(tan(c·y))`, scaled by amount).
+- **Butterfly:** same formula family; JWildfire folds the classic `v` weight into a documented constant (`wx = amount·4/√(3π)` per the source comment) where apophysis-j keeps `v` as a parameter. Compatible under v = 4/√(3π); noted as the one normalization difference found.
 
 ## Ingestion checklist (per formula)
 
