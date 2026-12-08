@@ -92,6 +92,7 @@ dependencies {
     implementation "org.lwjgl:lwjgl-glfw"
     implementation "org.lwjgl:lwjgl-opengl"
     implementation "org.lwjgl:lwjgl-opencl"
+    implementation "org.lwjgl:lwjgl-openxr"
 
     // ControlsFX
     implementation 'org.controlsfx:controlsfx:11.2.1'
@@ -103,6 +104,7 @@ dependencies {
     runtimeOnly "org.lwjgl:lwjgl::natives-linux"
     runtimeOnly "org.lwjgl:lwjgl-glfw::natives-linux"
     runtimeOnly "org.lwjgl:lwjgl-opengl::natives-linux"
+    runtimeOnly "org.lwjgl:lwjgl-openxr::natives-linux"
 
     // Testing
     testImplementation 'junit:junit:4.13.2'
