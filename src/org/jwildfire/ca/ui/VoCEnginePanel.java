@@ -25,6 +25,7 @@ import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JFileChooser;
 import javax.swing.JLabel;
@@ -34,6 +35,7 @@ import javax.swing.JPanel;
 import javax.swing.JSpinner;
 import javax.swing.JToggleButton;
 import javax.swing.SpinnerNumberModel;
+import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import java.awt.BorderLayout;
 import java.awt.Color;
@@ -41,9 +43,11 @@ import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
+import java.awt.GridLayout;
 import java.awt.Insets;
 import java.awt.event.ActionListener;
 import java.awt.image.BufferedImage;
+import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -279,6 +283,69 @@ public class VoCEnginePanel extends JPanel {
       }
     });
     controls.add(gpuBtn);
+
+    // Timeline recorder: N engine steps -> numbered PNGs + animated GIF.
+    // Runs on a worker thread with the preview timer paused (same rule as
+    // Param search: two threads stepping one engine is soup), and leaves the
+    // engine on the final recorded state by design.
+    JButton recordBtn = new JButton("Record frames...");
+    recordBtn.setToolTipText("Render the engine's evolution to numbered PNG frames plus an animated GIF (steps and frame stride configurable). The PNGs drop straight into ffmpeg/video tools for WebM; the GIF is the instant playable preview.");
+    recordBtn.addActionListener(e -> {
+      if (current == null) {
+        return;
+      }
+      JSpinner stepsSp = new JSpinner(new SpinnerNumberModel(300, 1, 100000, 10));
+      JSpinner strideSp = new JSpinner(new SpinnerNumberModel(5, 1, 10000, 1));
+      JCheckBox gifChk = new JCheckBox("Also write animated GIF", true);
+      JPanel form = new JPanel(new GridLayout(0, 2, 6, 6));
+      form.add(new JLabel("Steps:"));
+      form.add(stepsSp);
+      form.add(new JLabel("Frame stride (1 = every step):"));
+      form.add(strideSp);
+      form.add(new JLabel(""));
+      form.add(gifChk);
+      if (JOptionPane.showConfirmDialog(this, form, "Record engine timeline",
+          JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) {
+        return;
+      }
+      JFileChooser chooser = new JFileChooser();
+      chooser.setDialogTitle("Choose the frame output folder");
+      chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+      if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
+        return;
+      }
+      final File outDir = chooser.getSelectedFile();
+      final int steps = (Integer) stepsSp.getValue();
+      final int stride = (Integer) strideSp.getValue();
+      final boolean gif = gifChk.isSelected();
+      final EngineEntry entry = current;
+      final int side = (int) Math.sqrt(entry.adapter.getArgb().length);
+      final String base = currentEngineLabel().replaceAll("[^A-Za-z0-9_-]", "_");
+      final boolean wasRunning = timer.isRunning();
+      timer.stop();
+      recordBtn.setEnabled(false);
+      new Thread(() -> {
+        try {
+          int frames = EngineTimelineRecorder.record(
+              entry.adapter, side, side, steps, stride, outDir, base, gif);
+          SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this,
+              "Wrote " + frames + " frames to " + outDir.getAbsolutePath(),
+              "Record engine timeline", JOptionPane.INFORMATION_MESSAGE));
+        } catch (IOException ex) {
+          SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this,
+              "Recording failed: " + ex.getMessage(),
+              "Record engine timeline", JOptionPane.WARNING_MESSAGE));
+        } finally {
+          SwingUtilities.invokeLater(() -> {
+            recordBtn.setEnabled(true);
+            if (wasRunning) {
+              timer.start();
+            }
+          });
+        }
+      }, "voc-timeline-recorder").start();
+    });
+    controls.add(recordBtn);
 
     // Param search: random-restart sweeps ranking engine states by edge
     // density (the ParamSearch core is headless; this button drives it).

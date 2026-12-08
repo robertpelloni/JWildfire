@@ -335,7 +335,7 @@ public class ParticleLifeEngine {
    * tests to start two engines from bit-identical state (init() alone cannot:
    * it seeds from an unseeded Random).
    */
-  void copyStateFrom(ParticleLifeEngine other) {
+  public void copyStateFrom(ParticleLifeEngine other) {
     this.width = other.width;
     this.height = other.height;
     this.numTypes = other.numTypes;
