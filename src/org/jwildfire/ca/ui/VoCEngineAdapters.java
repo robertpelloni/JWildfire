@@ -3,6 +3,7 @@ package org.jwildfire.ca.ui;
 import org.jwildfire.ca.CellularAutomata3DEngine;
 import org.jwildfire.ca.CellularAutomataEngine;
 import org.jwildfire.ca.abm.BoidEngine;
+import org.jwildfire.ca.abm.ParticleLifeEngine;
 import org.jwildfire.ca.abm.PhysarumEngine;
 import org.jwildfire.ca.fluid.LatticeBoltzmannEngine;
 import org.jwildfire.ca.math.AttractorEngine;
@@ -394,6 +395,74 @@ public final class VoCEngineAdapters {
     @Override
     public int[] getArgb() {
       return canvas.clone();
+    }
+
+    @Override
+    public Object backend() {
+      return engine;
+    }
+  }
+
+  // ---------------------------------------------------------------- Particle Life
+
+  /**
+   * Renders {@link ParticleLifeEngine} particles as type-colored points on a
+   * dark field. Hue-per-type (matching the CyclicCA palette) makes the
+   * asymmetric matrix dynamics readable — same-type clustering vs chasing
+   * behavior is the whole point of the visualization.
+   */
+  public static final class ParticleLifeAdapter implements VoCEngineAdapter {
+    private final ParticleLifeEngine engine = new ParticleLifeEngine();
+    private int width;
+    private int height;
+    private int numParticles = 600;
+    private int numTypes = 4;
+
+    public void setNumParticles(int numParticles) {
+      this.numParticles = Math.max(10, numParticles);
+    }
+
+    public void setNumTypes(int numTypes) {
+      this.numTypes = Math.max(2, Math.min(12, numTypes));
+    }
+
+    @Override
+    public String getName() {
+      return engine.getName();
+    }
+
+    @Override
+    public void init(int width, int height) {
+      this.width = width;
+      this.height = height;
+      engine.init(width, height, numParticles, numTypes);
+    }
+
+    @Override
+    public void tick() {
+      engine.step();
+    }
+
+    @Override
+    public void randomize() {
+      // Matrix + type re-roll without reallocating particle positions.
+      engine.randomize();
+    }
+
+    @Override
+    public int[] getArgb() {
+      int[] out = new int[width * height];
+      java.util.Arrays.fill(out, 0xFF101828);
+      int types = engine.getNumTypes();
+      for (ParticleLifeEngine.Particle p : engine.getParticles()) {
+        int x = (int) p.x % width;
+        int y = (int) p.y % height;
+        if (x < 0) x += width;
+        if (y < 0) y += height;
+        float hue = (p.type % Math.max(2, types)) / (float) Math.max(2, types);
+        out[y * width + x] = 0xFF000000 | (java.awt.Color.HSBtoRGB(hue, 0.85f, 1.0f) & 0xFFFFFF);
+      }
+      return out;
     }
 
     @Override

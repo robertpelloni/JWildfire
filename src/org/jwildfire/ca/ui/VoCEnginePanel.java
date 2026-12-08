@@ -331,6 +331,31 @@ public class VoCEnginePanel extends JPanel {
         }));
     reg.add(physEntry);
 
+    // --- particle life ---------------------------------------------------------
+    VoCEngineAdapters.ParticleLifeAdapter plife = new VoCEngineAdapters.ParticleLifeAdapter();
+    EngineEntry plifeEntry = new EngineEntry("Particle Life", "Agents",
+        "Typed particles with an asymmetric attraction matrix (Tom Mohr style): self-organizing cells, chasers and rotors emerge from the matrix alone.",
+        plife);
+    plifeEntry.params.add(new Param("Particles", "Number of simulated particles. 400-1000 balances pattern richness against per-frame cost.",
+        10, 4000, 50, 600, v -> {
+          plife.setNumParticles(v);
+          plife.init(gridSize, gridSize);
+        }));
+    plifeEntry.params.add(new Param("Types", "Number of particle types = matrix dimension. More types = richer chemistry, denser matrix.",
+        2, 12, 1, 4, v -> {
+          plife.setNumTypes(v);
+          plife.init(gridSize, gridSize);
+        }));
+    // Radius/beta/friction are live-tunable (no re-init): the engine applies
+    // them on the next step, so the form can bind them directly.
+    plifeEntry.params.add(new Param("Radius", "Interaction radius in pixels. Below ~8 particles freeze; above ~30 the field homogenizes.",
+        2, 60, 1, 12, v -> ((org.jwildfire.ca.abm.ParticleLifeEngine) plife.backend()).setRadius(v)));
+    plifeEntry.params.add(new Param("Beta x100", "Repulsive-core width as % of radius. Low = tight clusters, high = loose swarms.",
+        5, 50, 1, 25, v -> ((org.jwildfire.ca.abm.ParticleLifeEngine) plife.backend()).setBeta(v / 100.0f)));
+    plifeEntry.params.add(new Param("Friction x100", "Velocity damping per step, as %. 0 = frantic, 50 = syrupy.",
+        0, 90, 1, 15, v -> ((org.jwildfire.ca.abm.ParticleLifeEngine) plife.backend()).setFriction(v / 100.0f)));
+    reg.add(plifeEntry);
+
     // --- fluid ----------------------------------------------------------------
     reg.add(new EngineEntry("Lattice Boltzmann fluid (D2Q9)", "Fluid",
         "Grid-based fluid with a central obstacle; density deviations render blue-white. Click Randomize to drop a new obstacle.",

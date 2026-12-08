@@ -1,5 +1,6 @@
 package org.jwildfire.ca;
 
+import org.jwildfire.ca.abm.ParticleLifeEngine;
 import org.jwildfire.ca.ui.VoCEngineAdapters;
 import org.jwildfire.ca.ui.VoCEngineAdapters.VoCEngineAdapter;
 import org.junit.jupiter.api.Test;
@@ -35,6 +36,36 @@ public class VoCEngineContractTest {
     out.add(new VoCEngineAdapters.GridCAAdapter(new HodgepodgeEngine(), VoCEngineAdapters::grayPalette));
     out.add(new VoCEngineAdapters.GridCAAdapter(new TuringPatternEngine(), VoCEngineAdapters::grayPalette));
     return out;
+  }
+
+  @Test
+  public void testParticleLifeContract() {
+    VoCEngineAdapters.ParticleLifeAdapter engine = new VoCEngineAdapters.ParticleLifeAdapter();
+    engine.setNumParticles(150);
+    engine.setNumTypes(3);
+    engine.init(W, H);
+    for (int i = 0; i < 5; i++) {
+      engine.tick();
+    }
+    assertEquals(W * H, engine.getArgb().length, "Particle Life buffer is width*height");
+
+    // Particles must stay inside the torus after ticking (wrap-around works)
+    ParticleLifeEngine raw = (ParticleLifeEngine) engine.backend();
+    for (ParticleLifeEngine.Particle p : raw.getParticles()) {
+      assertTrue(p.x >= 0 && p.x < W, "particle x in bounds");
+      assertTrue(p.y >= 0 && p.y < H, "particle y in bounds");
+    }
+
+    // randomize() re-rolls the matrix/types but must not change the buffer shape
+    engine.randomize();
+    assertEquals(W * H, engine.getArgb().length, "buffer survives randomize");
+
+    // Live-tunable knobs accept their ranges without corrupting state
+    raw.setRadius(30);
+    raw.setBeta(0.4f);
+    raw.setFriction(0.5f);
+    engine.tick();
+    assertEquals(W * H, engine.getArgb().length, "buffer stable after retune");
   }
 
   @Test
