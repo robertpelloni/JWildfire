@@ -20,6 +20,47 @@ public class Life3DEngine implements CellularAutomata3DEngine {
     private int[] birth = {5, 6};
     private int[] survival = {4, 5};
 
+    /**
+     * Live-tunable birth range: a dead cell is born when its Moore-neighborhood
+     * count falls in [low, high]. Neighbor counts run 0-26 in 3D; values are
+     * clamped and ordering is enforced.
+     */
+    public void setBirthRange(int low, int high) {
+        int l = Math.max(0, Math.min(26, low));
+        int h = Math.max(0, Math.min(26, high));
+        if (l > h) {
+            int t = l;
+            l = h;
+            h = t;
+        }
+        this.birth = new int[] {l, h};
+    }
+
+    /**
+     * Live-tunable survival range: a live cell survives when its
+     * Moore-neighborhood count falls in [low, high] (0-26, clamped, ordered).
+     */
+    public void setSurvivalRange(int low, int high) {
+        int l = Math.max(0, Math.min(26, low));
+        int h = Math.max(0, Math.min(26, high));
+        if (l > h) {
+            int t = l;
+            l = h;
+            h = t;
+        }
+        this.survival = new int[] {l, h};
+    }
+
+    /** Current birth range (low, high) — for form re-population and tests. */
+    public int[] getBirthRange() {
+        return birth.clone();
+    }
+
+    /** Current survival range (low, high) — for form re-population and tests. */
+    public int[] getSurvivalRange() {
+        return survival.clone();
+    }
+
     @Override
     public void init(int width, int height, int depth) {
         this.width = width;

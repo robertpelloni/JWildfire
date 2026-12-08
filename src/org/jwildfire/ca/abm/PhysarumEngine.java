@@ -28,13 +28,43 @@ public class PhysarumEngine {
     private float[] nextTrailMap;
     private final Random random = new Random();
 
-    // Parameters
+    // Parameters (all live-tunable: step() reads them every frame)
     private float sensorAngle = (float) Math.toRadians(45);
     private float sensorDist = 9.0f;
     private float stepSize = 1.0f;
     private float turnSpeed = (float) Math.toRadians(45);
     private float decayRate = 0.9f;
     private float diffuseRate = 0.5f;
+
+    /** Live-tunable: sensor offset angle in radians (0 = straight ahead, PI = full fan). */
+    public void setSensorAngle(float radians) {
+        this.sensorAngle = Math.max(0.0f, Math.min((float) Math.PI, radians));
+    }
+
+    /** Live-tunable: sensor look-ahead distance in pixels (1-32). */
+    public void setSensorDist(float dist) {
+        this.sensorDist = Math.max(1.0f, Math.min(32.0f, dist));
+    }
+
+    /** Live-tunable: per-step move distance in pixels (0.1-8). */
+    public void setStepSize(float step) {
+        this.stepSize = Math.max(0.1f, Math.min(8.0f, step));
+    }
+
+    /** Live-tunable: max turn per step in radians (0 = straight lines, PI = wild). */
+    public void setTurnSpeed(float radians) {
+        this.turnSpeed = Math.max(0.0f, Math.min((float) Math.PI, radians));
+    }
+
+    /** Live-tunable: trail decay per step (0.5-0.999; higher = longer memory). */
+    public void setDecayRate(float decay) {
+        this.decayRate = Math.max(0.5f, Math.min(0.999f, decay));
+    }
+
+    /** Live-tunable: trail blur amount (0 = none, 1 = full average). */
+    public void setDiffuseRate(float diffuse) {
+        this.diffuseRate = Math.max(0.0f, Math.min(1.0f, diffuse));
+    }
 
     public void init(int width, int height, int numAgents) {
         this.width = width;

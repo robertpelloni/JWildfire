@@ -30,7 +30,7 @@ public class BoidEngine {
     private List<Boid> boids;
     private final Random random = new Random();
 
-    // Parameters
+    // Parameters (all live-tunable: step() reads them every frame)
     private float maxSpeed = 2.0f;
     private float maxForce = 0.05f;
     private float perceptionRadius = 50.0f;
@@ -39,6 +39,36 @@ public class BoidEngine {
     private float separationWeight = 1.5f;
     private float alignmentWeight = 1.0f;
     private float cohesionWeight = 1.0f;
+
+    /** Live-tunable: velocity cap in px/step (0.1-16). */
+    public void setMaxSpeed(float maxSpeed) {
+        this.maxSpeed = Math.max(0.1f, Math.min(16.0f, maxSpeed));
+    }
+
+    /** Live-tunable: steering force cap per step (0.001-2). */
+    public void setMaxForce(float maxForce) {
+        this.maxForce = Math.max(0.001f, Math.min(2.0f, maxForce));
+    }
+
+    /** Live-tunable: neighbor sense radius in pixels (2-300). */
+    public void setPerceptionRadius(float radius) {
+        this.perceptionRadius = Math.max(2.0f, Math.min(300.0f, radius));
+    }
+
+    /** Live-tunable: separation rule weight (0-8; high = loners). */
+    public void setSeparationWeight(float w) {
+        this.separationWeight = Math.max(0.0f, Math.min(8.0f, w));
+    }
+
+    /** Live-tunable: alignment rule weight (0-8; high = tight school). */
+    public void setAlignmentWeight(float w) {
+        this.alignmentWeight = Math.max(0.0f, Math.min(8.0f, w));
+    }
+
+    /** Live-tunable: cohesion rule weight (0-8; high = dense clumps). */
+    public void setCohesionWeight(float w) {
+        this.cohesionWeight = Math.max(0.0f, Math.min(8.0f, w));
+    }
 
     public void init(int width, int height, int numBoids) {
         this.width = width;

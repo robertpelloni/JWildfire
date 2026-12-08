@@ -334,9 +334,26 @@ public class VoCEnginePanel extends JPanel {
         new GridCAAdapter(new org.jwildfire.ca.TuringPatternEngine(), VoCEngineAdapters::grayPalette)));
 
     // --- 3D cellular automata -------------------------------------------------
-    reg.add(new EngineEntry("Life 3D (B56/S45)", "3D automata",
+    org.jwildfire.ca.Life3DEngine life3dEngine = new org.jwildfire.ca.Life3DEngine();
+    Grid3DSliceAdapter life3dAdapter = new Grid3DSliceAdapter(life3dEngine, VoCEngineAdapters::conwayPalette);
+    EngineEntry life3dEntry = new EngineEntry("Life 3D (B56/S45)", "3D automata",
         "3D Moore-neighborhood Life on a voxel grid; the preview shows the middle Z slice.",
-        new Grid3DSliceAdapter(new org.jwildfire.ca.Life3DEngine(), VoCEngineAdapters::conwayPalette)));
+        life3dAdapter);
+    // Birth/survival are range pairs (low, high) in one setter each, so every
+    // row funnels into the combined setter via the entry's live values.
+    Consumer<Integer> reapplyLife3dBirth = v -> life3dEngine.setBirthRange(
+        paramValue(life3dEntry, 0), paramValue(life3dEntry, 1));
+    Consumer<Integer> reapplyLife3dSurv = v -> life3dEngine.setSurvivalRange(
+        paramValue(life3dEntry, 2), paramValue(life3dEntry, 3));
+    life3dEntry.params.add(new Param("Birth low", "Low end of the birth range: dead cells with at least this many neighbors are born. 0-26.",
+        0, 26, 1, 5, reapplyLife3dBirth));
+    life3dEntry.params.add(new Param("Birth high", "High end of the birth range. B56 = 5-6 (classic). Try 1-1 for instant crystallization.",
+        0, 26, 1, 6, reapplyLife3dBirth));
+    life3dEntry.params.add(new Param("Survival low", "Low end of the survival range: live cells in this neighbor band persist. 0-26.",
+        0, 26, 1, 4, reapplyLife3dSurv));
+    life3dEntry.params.add(new Param("Survival high", "High end of the survival range. S45 = 4-5 (classic).",
+        0, 26, 1, 5, reapplyLife3dSurv));
+    reg.add(life3dEntry);
 
     // --- agent-based models ---------------------------------------------------
     BoidsAdapter boids = new BoidsAdapter();
@@ -348,6 +365,19 @@ public class VoCEnginePanel extends JPanel {
           boids.setNumBoids(v);
           boids.init(gridSize, gridSize);
         }));
+    // Flocking knobs are live-tunable (no re-init): applied on the next step.
+    boidsEntry.params.add(new Param("Perception", "Neighbor sense radius in pixels. Small = tight cliques, large = one big flock.",
+        2, 200, 1, 50, v -> ((BoidEngine) boids.backend()).setPerceptionRadius(v)));
+    boidsEntry.params.add(new Param("Max speed x10", "Velocity cap in tenths of a px/step. High = frantic darts, low = drifting cloud.",
+        1, 80, 1, 20, v -> ((BoidEngine) boids.backend()).setMaxSpeed(v / 10.0f)));
+    boidsEntry.params.add(new Param("Max force x1000", "Steering force cap in thousandths per step. Low = lazy turns, high = snappy.",
+        10, 2000, 10, 50, v -> ((BoidEngine) boids.backend()).setMaxForce(v / 1000.0f)));
+    boidsEntry.params.add(new Param("Separation x100", "Separation weight in hundredths. High = loners that refuse to crowd.",
+        0, 500, 5, 150, v -> ((BoidEngine) boids.backend()).setSeparationWeight(v / 100.0f)));
+    boidsEntry.params.add(new Param("Alignment x100", "Alignment weight in hundredths. High = tight directional school.",
+        0, 500, 5, 100, v -> ((BoidEngine) boids.backend()).setAlignmentWeight(v / 100.0f)));
+    boidsEntry.params.add(new Param("Cohesion x100", "Cohesion weight in hundredths. High = dense clumping.",
+        0, 500, 5, 100, v -> ((BoidEngine) boids.backend()).setCohesionWeight(v / 100.0f)));
     reg.add(boidsEntry);
 
     PhysarumAdapter phys = new PhysarumAdapter();
@@ -359,6 +389,17 @@ public class VoCEnginePanel extends JPanel {
           phys.setNumAgents(v);
           phys.init(gridSize, gridSize);
         }));
+    // Sensor/motion knobs are live-tunable (no re-init): applied on the next step.
+    physEntry.params.add(new Param("Sensor angle", "Sensor offset angle in degrees. Low = straight-line highways, high = wide fuzzy fans.",
+        0, 180, 1, 45, v -> ((PhysarumEngine) phys.backend()).setSensorAngle((float) Math.toRadians(v))));
+    physEntry.params.add(new Param("Turn speed", "Max turn per step in degrees. Low = gentle arcs, high = jittery.",
+        0, 180, 1, 45, v -> ((PhysarumEngine) phys.backend()).setTurnSpeed((float) Math.toRadians(v))));
+    physEntry.params.add(new Param("Sensor dist", "Sensor look-ahead distance in pixels. Short = local weaving, long = long-range foraging.",
+        1, 30, 1, 9, v -> ((PhysarumEngine) phys.backend()).setSensorDist(v)));
+    physEntry.params.add(new Param("Decay x1000", "Trail decay per step in thousandths. 900 = moderate memory; 999 = long-lived highways.",
+        500, 999, 5, 900, v -> ((PhysarumEngine) phys.backend()).setDecayRate(v / 1000.0f)));
+    physEntry.params.add(new Param("Diffuse x1000", "Trail blur as thousandths. 0 = crisp lines, 500 = soft glow.",
+        0, 1000, 25, 500, v -> ((PhysarumEngine) phys.backend()).setDiffuseRate(v / 1000.0f)));
     reg.add(physEntry);
 
     // --- particle life ---------------------------------------------------------
