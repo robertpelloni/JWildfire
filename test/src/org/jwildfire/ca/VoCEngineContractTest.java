@@ -1,0 +1,144 @@
+package org.jwildfire.ca;
+
+import org.jwildfire.ca.ui.VoCEngineAdapters;
+import org.jwildfire.ca.ui.VoCEngineAdapters.VoCEngineAdapter;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Contract tests for the VoC engines wired into the Engine Lab UI.
+ *
+ * These lock the behavior the UI depends on: init sizes the state buffer,
+ * tick() advances without corrupting it, randomize() keeps the buffer size,
+ * and getGridState() stays a flat width*height array. Before these existed
+ * (verified 2026-12-08) all 16 engines were untested dead code; this is the
+ * regression floor that makes the UI wiring safe to evolve.
+ */
+public class VoCEngineContractTest {
+
+  private static final int W = 24;
+  private static final int H = 16;
+
+  /** All 2D CA engines the Engine Lab lists, as uniform adapters. */
+  private static List<VoCEngineAdapter> gridEngines() {
+    List<VoCEngineAdapter> out = new ArrayList<>();
+    out.add(new VoCEngineAdapters.GridCAAdapter(new ConwayLifeEngine(), VoCEngineAdapters::conwayPalette));
+    out.add(new VoCEngineAdapters.GridCAAdapter(new ElementaryCAEngine(), VoCEngineAdapters::grayPalette));
+    out.add(new VoCEngineAdapters.GridCAAdapter(new CyclicCAEngine(), VoCEngineAdapters.huePalette(16)));
+    out.add(new VoCEngineAdapters.GridCAAdapter(new GrayScottEngine(), VoCEngineAdapters::grayPalette));
+    out.add(new VoCEngineAdapters.GridCAAdapter(new HodgepodgeEngine(), VoCEngineAdapters::grayPalette));
+    out.add(new VoCEngineAdapters.GridCAAdapter(new TuringPatternEngine(), VoCEngineAdapters::grayPalette));
+    return out;
+  }
+
+  @Test
+  public void testGridEnginesFulfillContract() {
+    for (VoCEngineAdapter engine : gridEngines()) {
+      engine.init(W, H);
+      assertNotNull(engine.getName(), "engine name");
+
+      for (int i = 0; i < 5; i++) {
+        engine.tick();
+      }
+      int[] argb = engine.getArgb();
+      assertEquals(W * H, argb.length, engine.getName() + ": buffer is width*height");
+
+      // randomize() must not change the buffer geometry the preview relies on
+      engine.randomize();
+      assertEquals(W * H, engine.getArgb().length, engine.getName() + ": buffer survives randomize");
+    }
+  }
+
+  @Test
+  public void testRawGridStateLength() {
+    // The raw engines (pre-adapter) must expose flat int[w*h] states: the whole
+    // rendering pipeline assumes a row-major flattened grid.
+    CellularAutomataEngine[] engines = {
+        new ConwayLifeEngine(), new ElementaryCAEngine(), new CyclicCAEngine(),
+        new GrayScottEngine(), new HodgepodgeEngine(), new TuringPatternEngine()
+    };
+    for (CellularAutomataEngine e : engines) {
+      e.init(W, H);
+      e.tick();
+      assertEquals(W * H, e.getGridState().length, e.getName() + ": flat state grid");
+    }
+  }
+
+  @Test
+  public void testGrayScottTunableParameters() {
+    GrayScottEngine e = new GrayScottEngine();
+    e.init(W, H);
+    e.setFeedRate(0.055f);
+    e.setKillRate(0.062f);
+    e.tick();
+    // Parameter changes must not break the display contract
+    assertEquals(W * H, e.getGridState().length);
+  }
+
+  @Test
+  public void testElementaryCARuleBounds() {
+    ElementaryCAEngine e = new ElementaryCAEngine();
+    e.init(W, H);
+    for (int rule : new int[] { 0, 30, 90, 110, 255 }) {
+      e.setRule(rule);
+      e.tick();
+      assertEquals(W * H, e.getGridState().length, "rule " + rule);
+    }
+  }
+
+  @Test
+  public void testAdaptersRenderUniformBuffers() {
+    // Every adapter family the Engine Lab shows must return exactly width*height
+    // ARGB pixels after init, including the non-grid families.
+    List<VoCEngineAdapter> all = new ArrayList<>(gridEngines());
+    all.add(new VoCEngineAdapters.BoidsAdapter());
+    all.add(new VoCEngineAdapters.PhysarumAdapter());
+    all.add(new VoCEngineAdapters.FluidAdapter());
+    all.add(new VoCEngineAdapters.AttractorAdapter(new org.jwildfire.ca.math.LorenzAttractorEngine()));
+    all.add(new VoCEngineAdapters.AttractorAdapter(new org.jwildfire.ca.math.RosslerAttractorEngine()));
+
+    for (VoCEngineAdapter engine : all) {
+      engine.init(W, H);
+      engine.tick();
+      int[] argb = engine.getArgb();
+      assertEquals(W * H, argb.length, engine.getName() + ": adapter ARGB buffer");
+      engine.randomize();
+      assertEquals(W * H, engine.getArgb().length, engine.getName() + ": buffer survives randomize");
+    }
+  }
+
+  @Test
+  public void test3DLifeMiddleSlice() {
+    VoCEngineAdapter engine = new VoCEngineAdapters.Grid3DSliceAdapter(new Life3DEngine(),
+        VoCEngineAdapters::conwayPalette);
+    engine.init(W, H);
+    engine.tick();
+    assertEquals(W * H, engine.getArgb().length, "3D slice renders width*height");
+  }
+
+  @Test
+  public void testAttractorProjectionStaysInBounds() {
+    VoCEngineAdapter engine = new VoCEngineAdapters.AttractorAdapter(new org.jwildfire.ca.math.LorenzAttractorEngine());
+    engine.init(W, H);
+    for (int i = 0; i < 200; i++) {
+      engine.tick();
+    }
+    int[] argb = engine.getArgb();
+    assertEquals(W * H, argb.length);
+    // The trace must have marked at least one pixel (projection lands in-frame)
+    boolean anyMarked = false;
+    for (int px : argb) {
+      if (px != 0xFF101828) {
+        anyMarked = true;
+        break;
+      }
+    }
+    assertTrue(anyMarked, "attractor trace projected into the viewport");
+  }
+}

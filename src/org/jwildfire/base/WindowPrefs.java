@@ -53,6 +53,7 @@ public class WindowPrefs implements Assignable<WindowPrefs> {
   public static final String WINDOW_MESSAGE_LOG = "LOG_MESSAGES";
   public static final String WINDOW_MUSIC_VISUALIZER = "MUSIC_VISUALIZER";
   public static final String WINDOW_ELECTRIC_SHEEP = "ELECTRIC_SHEEP";
+  public static final String WINDOW_VOC_ENGINE_LAB = "VOC_ENGINE_LAB";
 
   private int width;
   private int height;

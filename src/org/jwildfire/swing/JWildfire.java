@@ -77,6 +77,7 @@ public class JWildfire extends JApplet {
     mainInternalFrames.add(new DefaultJFrameHolder<>(IFlamesFrame.class, this, WindowPrefs.WINDOW_IFLAMES, "IFlames"));
     mainInternalFrames.add(new DefaultJFrameHolder<>(org.jwildfire.visualizer.MusicVisualizerFrame.class, this, WindowPrefs.WINDOW_MUSIC_VISUALIZER, "Music Visualizer"));
     mainInternalFrames.add(new DefaultJFrameHolder<>(org.jwildfire.sheep.ElectricSheepFrame.class, this, WindowPrefs.WINDOW_ELECTRIC_SHEEP, "Electric Sheep"));
+    mainInternalFrames.add(new DefaultJFrameHolder<>(org.jwildfire.ca.ui.VoCEngineFrame.class, this, WindowPrefs.WINDOW_VOC_ENGINE_LAB, "VoC Engine Lab"));
     mainInternalFrames.add(new DefaultJFrameHolder<>(OperatorsFrame.class, this, WindowPrefs.WINDOW_IMAGEPROCESSING, "Image processing"));
     mainInternalFrames.add(new DefaultJFrameHolder<>(FormulaExplorerFrame.class, this, WindowPrefs.WINDOW_FORMULAEXPLORER, "Formula explorer"));
 

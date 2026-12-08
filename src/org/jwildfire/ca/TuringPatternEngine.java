@@ -80,8 +80,11 @@ public class TuringPatternEngine implements CellularAutomataEngine {
         int count = 0;
         for (int dy = -radius; dy <= radius; dy++) {
             for (int dx = -radius; dx <= radius; dx++) {
-                int nx = (x + dx + width) % width;
-                int ny = (y + dy + height) % height;
+                // floorMod wraps correctly even when the kernel radius exceeds the
+                // grid size; the old (x + dx + width) % width form went negative for
+                // radius >= width and crashed with ArrayIndexOutOfBoundsException.
+                int nx = Math.floorMod(x + dx, width);
+                int ny = Math.floorMod(y + dy, height);
                 sum += grid[ny * width + nx];
                 count++;
             }

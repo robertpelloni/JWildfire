@@ -96,6 +96,25 @@ public class GrayScottEngine implements CellularAutomataEngine {
         return sum;
     }
 
+    /**
+     * Live-tunable reaction parameters for the VoC Engine Lab UI.
+     * Kept as two independent setters (rather than one setParams) so the generic
+     * parameter form can bind each control to a single value; callers that need an
+     * atomic change can just call both in sequence before the next tick.
+     *
+     * @param feedRate feed rate f (typical 0.010-0.060; "coral" preset uses 0.035)
+     */
+    public void setFeedRate(float feedRate) {
+        this.f = feedRate;
+    }
+
+    /**
+     * @param killRate kill rate k (typical 0.045-0.070; "coral" preset uses 0.060)
+     */
+    public void setKillRate(float killRate) {
+        this.k = killRate;
+    }
+
     @Override
     public int[] getGridState() {
         // Visualize the density of V

@@ -1,0 +1,421 @@
+package org.jwildfire.ca.ui;
+
+import org.jwildfire.ca.CellularAutomata3DEngine;
+import org.jwildfire.ca.CellularAutomataEngine;
+import org.jwildfire.ca.abm.BoidEngine;
+import org.jwildfire.ca.abm.PhysarumEngine;
+import org.jwildfire.ca.fluid.LatticeBoltzmannEngine;
+import org.jwildfire.ca.math.AttractorEngine;
+
+/**
+ * Adapter layer normalizing the heterogeneous VoC engine APIs (grid CA, 3D CA,
+ * agent-based, fluid, attractors) behind one rendering contract so the Engine Lab
+ * UI can drive every engine with a single code path.
+ *
+ * Why adapters instead of forcing one interface onto the engines: the engines were
+ * ported straight from VoC with their natural APIs (init/tick vs init/step,
+ * int[] states vs float[] densities vs agent lists). Rewriting the engines would
+ * risk the verified simulation math; adapters keep that math untouched and confine
+ * all presentation mapping (state -> ARGB pixel) to this one file.
+ */
+public final class VoCEngineAdapters {
+
+  private VoCEngineAdapters() {
+    // static holder only
+  }
+
+  /** Uniform contract the UI renders and ticks. */
+  public interface VoCEngineAdapter {
+    String getName();
+
+    /** (Re)allocate engine state for a w*h viewport. */
+    void init(int width, int height);
+
+    /** Advance exactly one generation/step. */
+    void tick();
+
+    /** Re-seed the current state without reallocating. */
+    void randomize();
+
+    /** Current view as width*height packed ARGB pixels (length set by last init). */
+    int[] getArgb();
+
+    /**
+     * The wrapped engine object, so the parameter form can bind engine-specific
+     * knobs (rule numbers, reaction constants) without per-engine UI classes.
+     */
+    Object backend();
+  }
+
+  /** Palette mapping for discrete cell-state integers -> ARGB. */
+  @FunctionalInterface
+  public interface StatePalette {
+    int toArgb(int state);
+  }
+
+  // ---------------------------------------------------------------- 2D CA
+
+  /** Wraps any {@link CellularAutomataEngine} (Conway, Elementary, CyclicCA, Gray-Scott, Hodgepodge, Turing). */
+  public static final class GridCAAdapter implements VoCEngineAdapter {
+    private final CellularAutomataEngine engine;
+    private final StatePalette palette;
+    private int width;
+    private int height;
+
+    public GridCAAdapter(CellularAutomataEngine engine, StatePalette palette) {
+      this.engine = engine;
+      this.palette = palette;
+    }
+
+    @Override
+    public String getName() {
+      return engine.getName();
+    }
+
+    @Override
+    public void init(int width, int height) {
+      this.width = width;
+      this.height = height;
+      engine.init(width, height);
+      engine.randomize();
+    }
+
+    @Override
+    public void tick() {
+      engine.tick();
+    }
+
+    @Override
+    public void randomize() {
+      engine.randomize();
+    }
+
+    @Override
+    public int[] getArgb() {
+      int[] state = engine.getGridState();
+      int[] out = new int[width * height];
+      int n = Math.min(state.length, out.length);
+      for (int i = 0; i < n; i++) {
+        out[i] = palette.toArgb(state[i]);
+      }
+      return out;
+    }
+
+    @Override
+    public Object backend() {
+      return engine;
+    }
+  }
+
+  // ---------------------------------------------------------------- 3D CA
+
+  /**
+   * Renders the middle Z slice of a {@link CellularAutomata3DEngine} grid.
+   * A full volume renderer needs a raymarcher (already the RaymarchingVisualizer's
+   * job); a slice proves the engine wired end-to-end without duplicating that.
+   */
+  public static final class Grid3DSliceAdapter implements VoCEngineAdapter {
+    private final CellularAutomata3DEngine engine;
+    private final StatePalette palette;
+    private int width;
+    private int height;
+    private int depth;
+
+    public Grid3DSliceAdapter(CellularAutomata3DEngine engine, StatePalette palette) {
+      this.engine = engine;
+      this.palette = palette;
+    }
+
+    @Override
+    public String getName() {
+      return engine.getName() + " (middle slice)";
+    }
+
+    @Override
+    public void init(int width, int height) {
+      // Cube-ish volume: depth follows the viewport's shorter side, capped so a
+      // 512x512 viewport does not allocate 512^3 = 134M cells on a UI reset.
+      this.width = width;
+      this.height = height;
+      this.depth = Math.max(8, Math.min(64, Math.min(width, height) / 4));
+      engine.init(width, height, depth);
+    }
+
+    @Override
+    public void tick() {
+      engine.tick();
+    }
+
+    @Override
+    public void randomize() {
+      // 3D interface has no randomize(): re-init with the same size re-rolls state.
+      init(width, height);
+    }
+
+    @Override
+    public int[] getArgb() {
+      int[] vol = engine.getGridState();
+      int[] out = new int[width * height];
+      int sliceBase = (depth / 2) * width * height;
+      int n = Math.min(width * height, Math.max(0, vol.length - sliceBase));
+      for (int i = 0; i < n; i++) {
+        out[i] = palette.toArgb(vol[sliceBase + i]);
+      }
+      return out;
+    }
+
+    @Override
+    public Object backend() {
+      return engine;
+    }
+  }
+
+  // ---------------------------------------------------------------- ABM
+
+  /** Renders BoidEngine agents as bright points on a dark field. */
+  public static final class BoidsAdapter implements VoCEngineAdapter {
+    private final BoidEngine engine = new BoidEngine();
+    private int width;
+    private int height;
+    private int numBoids = 200;
+
+    public void setNumBoids(int numBoids) {
+      this.numBoids = Math.max(1, numBoids);
+    }
+
+    @Override
+    public String getName() {
+      return engine.getName();
+    }
+
+    @Override
+    public void init(int width, int height) {
+      this.width = width;
+      this.height = height;
+      engine.init(width, height, numBoids);
+    }
+
+    @Override
+    public void tick() {
+      engine.step();
+    }
+
+    @Override
+    public void randomize() {
+      init(width, height);
+    }
+
+    @Override
+    public int[] getArgb() {
+      int[] out = new int[width * height];
+      java.util.Arrays.fill(out, 0xFF101828);
+      for (BoidEngine.Boid b : engine.getBoids()) {
+        int x = (int) b.x % width;
+        int y = (int) b.y % height;
+        if (x < 0) x += width;
+        if (y < 0) y += height;
+        out[y * width + x] = 0xFF7FD4FF;
+      }
+      return out;
+    }
+
+    @Override
+    public Object backend() {
+      return engine;
+    }
+  }
+
+  /** Renders the Physarum chemoattractant trail map as a heat gradient. */
+  public static final class PhysarumAdapter implements VoCEngineAdapter {
+    private final PhysarumEngine engine = new PhysarumEngine();
+    private int width;
+    private int height;
+    private int numAgents = 400;
+
+    public void setNumAgents(int numAgents) {
+      this.numAgents = Math.max(1, numAgents);
+    }
+
+    @Override
+    public String getName() {
+      return engine.getName();
+    }
+
+    @Override
+    public void init(int width, int height) {
+      this.width = width;
+      this.height = height;
+      engine.init(width, height, numAgents);
+    }
+
+    @Override
+    public void tick() {
+      engine.step();
+    }
+
+    @Override
+    public void randomize() {
+      init(width, height);
+    }
+
+    @Override
+    public int[] getArgb() {
+      float[] trail = engine.getTrailMap();
+      int[] out = new int[width * height];
+      int n = Math.min(trail.length, out.length);
+      for (int i = 0; i < n; i++) {
+        int v = (int) (Math.min(1.0f, trail[i]) * 255.0f);
+        out[i] = 0xFF000000 | (v << 16) | (v << 8) | v;
+      }
+      return out;
+    }
+
+    @Override
+    public Object backend() {
+      return engine;
+    }
+  }
+
+  // ---------------------------------------------------------------- Fluid
+
+  /** Renders LatticeBoltzmannEngine density as a blue-white field. */
+  public static final class FluidAdapter implements VoCEngineAdapter {
+    private final LatticeBoltzmannEngine engine = new LatticeBoltzmannEngine();
+    private int width;
+    private int height;
+
+    @Override
+    public String getName() {
+      return engine.getName();
+    }
+
+    @Override
+    public void init(int width, int height) {
+      this.width = width;
+      this.height = height;
+      engine.init(width, height);
+    }
+
+    @Override
+    public void tick() {
+      engine.step();
+    }
+
+    @Override
+    public void randomize() {
+      // LBM equilibrium state is deterministic; re-init and drop one obstacle so
+      // the flow has something to interact with and the reset is visible.
+      init(width, height);
+      engine.addObstacle(width / 2, height / 2);
+    }
+
+    @Override
+    public int[] getArgb() {
+      float[] density = engine.getDensity();
+      int[] out = new int[width * height];
+      int n = Math.min(density.length, out.length);
+      for (int i = 0; i < n; i++) {
+        // Density hovers around 1.0 at rest; amplify deviations for visibility.
+        int v = clamp255((density[i] - 0.5f) * 512.0f);
+        out[i] = 0xFF000000 | (v << 16) | (v << 8) | 0xFF;
+      }
+      return out;
+    }
+
+    @Override
+    public Object backend() {
+      return engine;
+    }
+  }
+
+  // ---------------------------------------------------------------- Attractors
+
+  /**
+   * Accumulates the attractor trajectory as a fading point trace in the viewport.
+   * Projection uses (x, z): the classic Lorenz "butterfly" silhouette.
+   */
+  public static final class AttractorAdapter implements VoCEngineAdapter {
+    private final AttractorEngine engine;
+    private int width;
+    private int height;
+    private int[] canvas;
+
+    public AttractorAdapter(AttractorEngine engine) {
+      this.engine = engine;
+    }
+
+    @Override
+    public String getName() {
+      return engine.getName() + " attractor";
+    }
+
+    @Override
+    public void init(int width, int height) {
+      this.width = width;
+      this.height = height;
+      this.canvas = new int[width * height];
+      randomize();
+    }
+
+    @Override
+    public void tick() {
+      engine.step();
+      if (canvas == null) {
+        return;
+      }
+      // Lorenz/Rossler live roughly in x∈[-20,20], z∈[0,50]; project to pixels.
+      int px = (int) ((engine.getX() + 25.0) / 50.0 * width);
+      int py = (int) ((50.0 - engine.getZ()) / 50.0 * height);
+      if (px >= 0 && px < width && py >= 0 && py < height) {
+        canvas[py * width + px] = 0xFF7FD4FF;
+      }
+    }
+
+    @Override
+    public void randomize() {
+      java.util.Arrays.fill(canvas, 0xFF101828);
+      // Small non-zero start: (0,0,0) is a fixed point for both attractors.
+      engine.init(0.1, 0.0, 0.0);
+    }
+
+    @Override
+    public int[] getArgb() {
+      return canvas.clone();
+    }
+
+    @Override
+    public Object backend() {
+      return engine;
+    }
+  }
+
+  // ---------------------------------------------------------------- palettes
+
+  /** Grayscale 0..255 state display (Gray-Scott V density, Turing amplitudes). */
+  public static int grayPalette(int state) {
+    int v = clamp255(state);
+    return 0xFF000000 | (v << 16) | (v << 8) | v;
+  }
+
+  /** Binary Conway palette: alive cells glow green, dead stay near-black. */
+  public static int conwayPalette(int state) {
+    return state != 0 ? 0xFF66FF99 : 0xFF101828;
+  }
+
+  /** Hue-per-state palette for multi-state CyclicCA grids. */
+  public static StatePalette huePalette(int numStates) {
+    return state -> {
+      float hue = (state % Math.max(2, numStates)) / (float) Math.max(2, numStates);
+      return 0xFF000000 | (java.awt.Color.HSBtoRGB(hue, 0.75f, 1.0f) & 0xFFFFFF);
+    };
+  }
+
+  private static int clamp255(float v) {
+    int i = (int) v;
+    return i < 0 ? 0 : Math.min(255, i);
+  }
+
+  private static int clamp255(int v) {
+    return v < 0 ? 0 : Math.min(255, v);
+  }
+}

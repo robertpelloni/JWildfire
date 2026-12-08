@@ -1,0 +1,379 @@
+package org.jwildfire.ca.ui;
+
+import org.jwildfire.ca.CyclicCAEngine;
+import org.jwildfire.ca.ElementaryCAEngine;
+import org.jwildfire.ca.GrayScottEngine;
+import org.jwildfire.ca.HodgepodgeEngine;
+import org.jwildfire.ca.abm.BoidEngine;
+import org.jwildfire.ca.abm.PhysarumEngine;
+import org.jwildfire.ca.ui.VoCEngineAdapters.AttractorAdapter;
+import org.jwildfire.ca.ui.VoCEngineAdapters.BoidsAdapter;
+import org.jwildfire.ca.ui.VoCEngineAdapters.FluidAdapter;
+import org.jwildfire.ca.ui.VoCEngineAdapters.Grid3DSliceAdapter;
+import org.jwildfire.ca.ui.VoCEngineAdapters.GridCAAdapter;
+import org.jwildfire.ca.ui.VoCEngineAdapters.PhysarumAdapter;
+import org.jwildfire.ca.ui.VoCEngineAdapters.VoCEngineAdapter;
+import org.jwildfire.ca.math.LorenzAttractorEngine;
+import org.jwildfire.ca.math.RosslerAttractorEngine;
+
+import javax.swing.BorderFactory;
+import javax.swing.Box;
+import javax.swing.BoxLayout;
+import javax.swing.DefaultListCellRenderer;
+import javax.swing.JButton;
+import javax.swing.JComboBox;
+import javax.swing.JLabel;
+import javax.swing.JList;
+import javax.swing.JPanel;
+import javax.swing.JSpinner;
+import javax.swing.JToggleButton;
+import javax.swing.SpinnerNumberModel;
+import javax.swing.Timer;
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Dimension;
+import java.awt.Graphics;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.Insets;
+import java.awt.event.ActionListener;
+import java.awt.image.BufferedImage;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
+
+/**
+ * Interactive control surface for every VoC engine in {@code org.jwildfire.ca}.
+ *
+ * Why this shape: Section 5 of the workspace directive requires every backend
+ * feature to have explicit interactive forms with labels, descriptions and
+ * tooltips. Rather than hand-authoring 12 bespoke panels (which drift apart the
+ * moment an engine gains a knob), each engine declares a list of {@link Param}
+ * descriptors and the form is generated uniformly, so every engine gets the same
+ * labeled/tooltipped treatment for free and new engines only add data rows.
+ */
+public class VoCEnginePanel extends JPanel {
+
+  private static final int PREVIEW = 480;
+  private static final int DEFAULT_GRID = 120;
+
+  /** One labeled, tooltip-described engine knob bound to a typed apply callback. */
+  private static final class Param {
+    final String label;
+    final String tooltip;
+    final int min;
+    final int max;
+    final int step;
+    int value;
+    final Consumer<Integer> apply;
+
+    Param(String label, String tooltip, int min, int max, int step, int value, Consumer<Integer> apply) {
+      this.label = label;
+      this.tooltip = tooltip;
+      this.min = min;
+      this.max = max;
+      this.step = step;
+      this.value = value;
+      this.apply = apply;
+    }
+  }
+
+  /** Registry row: engine label, grouped category, and its live parameter set. */
+  private static final class EngineEntry {
+    final String label;
+    final String category;
+    final String description;
+    final VoCEngineAdapter adapter;
+    final List<Param> params = new ArrayList<>();
+
+    EngineEntry(String label, String category, String description, VoCEngineAdapter adapter) {
+      this.label = label;
+      this.category = category;
+      this.description = description;
+      this.adapter = adapter;
+    }
+
+    @Override
+    public String toString() {
+      return category + " \u203A " + label;
+    }
+  }
+
+  private final JComboBox<EngineEntry> engineCmb = new JComboBox<>();
+  private final JPanel paramsPanel = new JPanel(new GridBagLayout());
+  private final JLabel descriptionLbl = new JLabel();
+  private final PreviewPanel preview = new PreviewPanel();
+  private final JToggleButton runBtn = new JToggleButton("Run");
+  private final Timer timer;
+
+  private int gridSize = DEFAULT_GRID;
+  private EngineEntry current;
+
+  public VoCEnginePanel() {
+    setLayout(new BorderLayout(8, 8));
+    setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+
+    // ~30 fps sim loop; each tick is one engine generation so speed is resolution
+    // independent and the Step button stays meaningful while running. Built before
+    // the buttons because their listeners reference the timer (blank-final DA rules).
+    timer = new Timer(33, e -> {
+      if (current != null) {
+        current.adapter.tick();
+        preview.repaint();
+      }
+    });
+
+    for (EngineEntry e : buildRegistry()) {
+      engineCmb.addItem(e);
+    }
+    engineCmb.setRenderer(new DefaultListCellRenderer() {
+      @Override
+      public java.awt.Component getListCellRendererComponent(JList<?> list, Object value, int index,
+          boolean isSelected, boolean cellHasFocus) {
+        // Category prefix in the popup; bare label once selected keeps the form compact.
+        super.getListCellRendererComponent(list,
+            index >= 0 ? value : (value instanceof EngineEntry ? ((EngineEntry) value).label : value),
+            index, isSelected, cellHasFocus);
+        return this;
+      }
+    });
+    engineCmb.setToolTipText("Pick a VoC engine to simulate. Entries are grouped by family: cellular automata, agents, fluid, attractors.");
+    engineCmb.addActionListener(e -> selectEngine((EngineEntry) engineCmb.getSelectedItem()));
+
+    descriptionLbl.setVerticalAlignment(JLabel.TOP);
+
+    JPanel left = new JPanel();
+    left.setLayout(new BoxLayout(left, BoxLayout.Y_AXIS));
+    left.setPreferredSize(new Dimension(300, PREVIEW));
+    JPanel picker = new JPanel(new BorderLayout(4, 4));
+    picker.add(new JLabel("Engine:"), BorderLayout.WEST);
+    picker.add(engineCmb, BorderLayout.CENTER);
+    picker.setAlignmentX(LEFT_ALIGNMENT);
+    left.add(picker);
+    left.add(Box.createVerticalStrut(6));
+    descriptionLbl.setAlignmentX(LEFT_ALIGNMENT);
+    left.add(descriptionLbl);
+    left.add(Box.createVerticalStrut(6));
+    paramsPanel.setAlignmentX(LEFT_ALIGNMENT);
+    left.add(paramsPanel);
+    left.add(Box.createVerticalGlue());
+
+    JPanel controls = new JPanel();
+    controls.setAlignmentX(LEFT_ALIGNMENT);
+    runBtn.setToolTipText("Start/stop the simulation loop. When stopped, Step advances a single generation.");
+    runBtn.addActionListener(e -> {
+      if (runBtn.isSelected()) {
+        timer.start();
+      }
+      else {
+        timer.stop();
+      }
+    });
+    JButton stepBtn = new JButton("Step");
+    stepBtn.setToolTipText("Advance exactly one generation and repaint the preview.");
+    stepBtn.addActionListener(e -> {
+      current.adapter.tick();
+      preview.repaint();
+    });
+    JButton randomBtn = new JButton("Randomize");
+    randomBtn.setToolTipText("Re-seed the engine state in place (no parameter changes).");
+    randomBtn.addActionListener(e -> {
+      current.adapter.randomize();
+      preview.repaint();
+    });
+    controls.add(runBtn);
+    controls.add(stepBtn);
+    controls.add(randomBtn);
+    left.add(controls);
+
+    add(left, BorderLayout.WEST);
+    add(preview, BorderLayout.CENTER);
+
+    selectEngine(engineCmb.getItemAt(0));
+  }
+
+  /** Builds the engine registry with real parameter bindings for each tunable engine. */
+  private List<EngineEntry> buildRegistry() {
+    List<EngineEntry> reg = new ArrayList<>();
+
+    // --- 2D cellular automata -------------------------------------------------
+    GridCAAdapter conway = new GridCAAdapter(new org.jwildfire.ca.ConwayLifeEngine(),
+        VoCEngineAdapters::conwayPalette);
+    reg.add(new EngineEntry("Conway's Game of Life", "Cellular automata",
+        "Classic 2-state 2D automaton on a toroidal grid. Live cells survive with 2-3 neighbors and are born with exactly 3.",
+        conway));
+
+    ElementaryCAEngine elem = new ElementaryCAEngine();
+    GridCAAdapter elemAdapter = new GridCAAdapter(elem, VoCEngineAdapters::grayPalette);
+    EngineEntry elemEntry = new EngineEntry("Elementary CA (1D)", "Cellular automata",
+        "Wolfram 1D elementary rules. Each row is one generation; 30 = chaos, 90 = Sierpinski, 110 = class 4.",
+        elemAdapter);
+    elemEntry.params.add(new Param("Rule", "Wolfram rule number 0-255. Try 30 (chaos), 90 (Sierpinski triangle), 110 (Turing-complete).",
+        0, 255, 1, 30, v -> elem.setRule(v)));
+    reg.add(elemEntry);
+
+    CyclicCAEngine cyclic = new CyclicCAEngine();
+    GridCAAdapter cyclicAdapter = new GridCAAdapter(cyclic, VoCEngineAdapters.huePalette(16));
+    EngineEntry cyclicEntry = new EngineEntry("Cyclic CA", "Cellular automata",
+        "Multi-state cyclic automaton: a cell advances when enough neighbors are in its next state. Spirals and waves emerge.",
+        cyclicAdapter);
+    // CyclicCA takes all three knobs in one call, so every row funnels into the
+    // same combined setter; the closure re-reads the entry's live values.
+    Consumer<Integer> reapplyCyclic = v -> cyclic.setParams(
+        paramValue(cyclicEntry, 0), paramValue(cyclicEntry, 1), paramValue(cyclicEntry, 2) != 0);
+    cyclicEntry.params.add(new Param("States", "Number of distinct cell states (colors) in the cycle. 2-32.",
+        2, 32, 1, 16, reapplyCyclic));
+    cyclicEntry.params.add(new Param("Threshold", "How many neighbors in the next state trigger a flip. Higher = slower, blobbier.",
+        1, 8, 1, 3, reapplyCyclic));
+    cyclicEntry.params.add(new Param("Moore nbhd", "1 = 8 neighbors (Moore), 0 = 4 neighbors (von Neumann).",
+        0, 1, 1, 1, reapplyCyclic));
+    reg.add(cyclicEntry);
+
+    GrayScottEngine gs = new GrayScottEngine();
+    GridCAAdapter gsAdapter = new GridCAAdapter(gs, VoCEngineAdapters::grayPalette);
+    EngineEntry gsEntry = new EngineEntry("Gray-Scott reaction-diffusion", "Cellular automata",
+        "Two-chemical reaction-diffusion producing spots, stripes and mazes. The signature VoC pattern family.",
+        gsAdapter);
+    gsEntry.params.add(new Param("Feed x1000", "Feed rate f of chemical U, in thousandths (35 = 0.035, the \"coral\" preset).",
+        1, 100, 1, 35, v -> gs.setFeedRate(v / 1000.0f)));
+    gsEntry.params.add(new Param("Kill x1000", "Kill rate k of chemical V, in thousandths (60 = 0.060, the \"coral\" preset).",
+        1, 120, 1, 60, v -> gs.setKillRate(v / 1000.0f)));
+    reg.add(gsEntry);
+
+    HodgepodgeEngine hod = new HodgepodgeEngine();
+    GridCAAdapter hodAdapter = new GridCAAdapter(hod, VoCEngineAdapters::grayPalette);
+    EngineEntry hodEntry = new EngineEntry("Hodgepodge machine", "Cellular automata",
+        "Chemical-reaction automaton (Siraffe). Infected/ill cell constants produce spiral waves like a BZ reaction.",
+        hodAdapter);
+    Consumer<Integer> reapplyHod = v -> hod.setParams(
+        paramValue(hodEntry, 0), paramValue(hodEntry, 1), paramValue(hodEntry, 2));
+    hodEntry.params.add(new Param("k1", "Infected-cell increment constant. Default 2.", 1, 20, 1, 2, reapplyHod));
+    hodEntry.params.add(new Param("k2", "Ill-cell increment constant. Default 3.", 1, 20, 1, 3, reapplyHod));
+    hodEntry.params.add(new Param("g", "Growth constant for healthy cells. Default 5.", 1, 50, 1, 5, reapplyHod));
+    reg.add(hodEntry);
+
+    reg.add(new EngineEntry("Multi-scale Turing patterns", "Cellular automata",
+        "Multi-scale symmetry-breaking Turing pattern (spots to stripes to labyrinths as activator range changes).",
+        new GridCAAdapter(new org.jwildfire.ca.TuringPatternEngine(), VoCEngineAdapters::grayPalette)));
+
+    // --- 3D cellular automata -------------------------------------------------
+    reg.add(new EngineEntry("Life 3D (B56/S45)", "3D automata",
+        "3D Moore-neighborhood Life on a voxel grid; the preview shows the middle Z slice.",
+        new Grid3DSliceAdapter(new org.jwildfire.ca.Life3DEngine(), VoCEngineAdapters::conwayPalette)));
+
+    // --- agent-based models ---------------------------------------------------
+    BoidsAdapter boids = new BoidsAdapter();
+    EngineEntry boidsEntry = new EngineEntry("Boids (flocking)", "Agents",
+        "Reynolds flocking: separation, alignment and cohesion produce emergent flock motion.",
+        boids);
+    boidsEntry.params.add(new Param("Boids", "Number of simulated agents. More agents = denser flock, heavier per-frame cost.",
+        1, 2000, 10, 200, v -> {
+          boids.setNumBoids(v);
+          boids.init(gridSize, gridSize);
+        }));
+    reg.add(boidsEntry);
+
+    PhysarumAdapter phys = new PhysarumAdapter();
+    EngineEntry physEntry = new EngineEntry("Physarum (slime mold)", "Agents",
+        "Agents sense and deposit chemoattractant trails; the network is a living transport graph.",
+        phys);
+    physEntry.params.add(new Param("Agents", "Number of Physarum agents. 200-800 shows networks well.",
+        1, 4000, 25, 400, v -> {
+          phys.setNumAgents(v);
+          phys.init(gridSize, gridSize);
+        }));
+    reg.add(physEntry);
+
+    // --- fluid ----------------------------------------------------------------
+    reg.add(new EngineEntry("Lattice Boltzmann fluid (D2Q9)", "Fluid",
+        "Grid-based fluid with a central obstacle; density deviations render blue-white. Click Randomize to drop a new obstacle.",
+        new FluidAdapter()));
+
+    // --- strange attractors ---------------------------------------------------
+    reg.add(new EngineEntry("Lorenz attractor", "Attractors",
+        "The classic butterfly: chaotic trajectory on a strange attractor (sigma=10, rho=28, beta=8/3).",
+        new AttractorAdapter(new LorenzAttractorEngine())));
+    reg.add(new EngineEntry("R\u00f6ssler attractor", "Attractors",
+        "Single-spiral chaotic attractor; the trace accumulates as a fading point cloud.",
+        new AttractorAdapter(new RosslerAttractorEngine())));
+
+    return reg;
+  }
+
+  /** Read back a live parameter value for combined multi-knob setters. */
+  private static int paramValue(EngineEntry entry, int index) {
+    return entry.params.get(index).value;
+  }
+
+  private void selectEngine(EngineEntry entry) {
+    if (entry == null) {
+      return;
+    }
+    current = entry;
+    entry.adapter.init(gridSize, gridSize);
+    for (Param p : entry.params) {
+      p.apply.accept(p.value);
+    }
+
+    descriptionLbl.setText("<html><b>" + entry.label + "</b><br>" + entry.description + "</html>");
+    descriptionLbl.setToolTipText(entry.description);
+
+    // Regenerate the parameter form: uniform labels + tooltips for every engine.
+    paramsPanel.removeAll();
+    GridBagConstraints gc = new GridBagConstraints();
+    gc.gridx = 0;
+    gc.gridy = 0;
+    gc.anchor = GridBagConstraints.WEST;
+    gc.insets = new Insets(2, 2, 2, 6);
+    for (Param p : entry.params) {
+      JLabel lbl = new JLabel(p.label + ":");
+      lbl.setToolTipText(p.tooltip);
+      paramsPanel.add(lbl, gc);
+      gc.gridx = 1;
+      JSpinner sp = new JSpinner(new SpinnerNumberModel(p.value, p.min, p.max, p.step));
+      sp.setToolTipText(p.tooltip);
+      sp.setPreferredSize(new Dimension(90, 24));
+      sp.addChangeListener(e -> {
+        p.value = (Integer) sp.getValue();
+        p.apply.accept(p.value);
+        preview.repaint();
+      });
+      paramsPanel.add(sp, gc);
+      gc.gridx = 0;
+      gc.gridy++;
+    }
+    if (entry.params.isEmpty()) {
+      JLabel none = new JLabel("No tunable parameters.");
+      none.setToolTipText("This engine runs with fixed internal constants.");
+      paramsPanel.add(none, gc);
+    }
+    paramsPanel.revalidate();
+    paramsPanel.repaint();
+    preview.repaint();
+  }
+
+  /** Buffered preview canvas; scales the engine's pixel grid to the panel size. */
+  private final class PreviewPanel extends JPanel {
+    PreviewPanel() {
+      setPreferredSize(new Dimension(PREVIEW, PREVIEW));
+      setBackground(new Color(0x10, 0x18, 0x28));
+      setToolTipText("Live engine output. Colors are the engine's own state encoding (grayscale magnitude, hue-per-state, or agent positions).");
+    }
+
+    @Override
+    protected void paintComponent(Graphics g) {
+      super.paintComponent(g);
+      if (current == null) {
+        return;
+      }
+      int[] argb = current.adapter.getArgb();
+      int side = (int) Math.sqrt(argb.length);
+      if (side * side != argb.length) {
+        return;
+      }
+      BufferedImage img = new BufferedImage(side, side, BufferedImage.TYPE_INT_RGB);
+      img.setRGB(0, 0, side, side, argb, 0, side);
+      g.drawImage(img, 0, 0, getWidth(), getHeight(), null);
+    }
+  }
+}
