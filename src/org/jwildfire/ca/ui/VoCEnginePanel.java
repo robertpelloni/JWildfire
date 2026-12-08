@@ -194,6 +194,115 @@ public class VoCEnginePanel extends JPanel {
     controls.add(stepBtn);
     controls.add(randomBtn);
 
+    // Param search: random-restart sweeps ranking engine states by edge
+    // density (the ParamSearch core is headless; this button drives it).
+    JButton paramSearchBtn = new JButton("Param search");
+    paramSearchBtn.setToolTipText("Sweep random parameter sets and show the top-N most interesting states (edge-density fitness). Apply one to keep it.");
+    paramSearchBtn.addActionListener(e -> {
+      if (current == null || current.params.isEmpty()) {
+        JOptionPane.showMessageDialog(this, "This engine has no parameters to search.",
+            "Param search", JOptionPane.INFORMATION_MESSAGE);
+        return;
+      }
+      int n = current.params.size();
+      int[] min = new int[n];
+      int[] max = new int[n];
+      for (int i = 0; i < n; i++) {
+        min[i] = current.params.get(i).min;
+        max[i] = current.params.get(i).max;
+      }
+      EngineEntry entry = current;
+      final int side = (int) Math.sqrt(entry.adapter.getArgb().length);
+      // Pause the preview timer while searching: the sweep mutates the same
+      // engine the timer ticks, and two threads stepping one engine is soup.
+      final boolean wasRunning = timer.isRunning();
+      timer.stop();
+      paramSearchBtn.setEnabled(false);
+      new Thread(() -> {
+        List<ParamSearch.Candidate> results;
+        try {
+          ParamSearch.Probe probe = new ParamSearch.Probe() {
+            @Override public void setParams(int[] values) {
+              for (int i = 0; i < values.length; i++) {
+                entry.params.get(i).value = values[i];
+              }
+              for (int i = 0; i < values.length; i++) {
+                entry.params.get(i).apply.accept(values[i]);
+              }
+            }
+            @Override public void reseed() {
+              entry.adapter.randomize();
+            }
+            @Override public void step(int steps) {
+              for (int s = 0; s < steps; s++) {
+                entry.adapter.tick();
+              }
+            }
+            @Override public int[] getArgb() {
+              return entry.adapter.getArgb();
+            }
+            @Override public int width() {
+              return side;
+            }
+            @Override public int height() {
+              return side;
+            }
+          };
+          results = ParamSearch.search(probe, min, max, 16, 40, 6, System.nanoTime());
+        } catch (RuntimeException ex) {
+          results = new ArrayList<>();
+        }
+        final List<ParamSearch.Candidate> done = results;
+        javax.swing.SwingUtilities.invokeLater(() -> {
+          paramSearchBtn.setEnabled(true);
+          if (wasRunning) {
+            timer.start();
+          }
+          if (done.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "Search produced no results.",
+                "Param search", JOptionPane.WARNING_MESSAGE);
+            return;
+          }
+          javax.swing.JDialog dlg = new javax.swing.JDialog((java.awt.Frame) null, "Param search results", true);
+          javax.swing.JPanel rows = new javax.swing.JPanel();
+          rows.setLayout(new javax.swing.BoxLayout(rows, javax.swing.BoxLayout.Y_AXIS));
+          for (ParamSearch.Candidate c : done) {
+            javax.swing.JPanel row = new javax.swing.JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT));
+            javax.swing.JPanel thumb = new javax.swing.JPanel() {
+              @Override
+              protected void paintComponent(java.awt.Graphics g) {
+                super.paintComponent(g);
+                java.awt.image.BufferedImage bi = new java.awt.image.BufferedImage(
+                    c.width, c.height, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+                bi.setRGB(0, 0, c.width, c.height, c.argb, 0, c.width);
+                g.drawImage(bi, 0, 0, 96, 72, null);
+              }
+            };
+            thumb.setPreferredSize(new java.awt.Dimension(96, 72));
+            row.add(thumb);
+            row.add(new JLabel(String.format("score %.1f", c.score)));
+            JButton applyBtn = new JButton("Apply");
+            applyBtn.setToolTipText("Push this candidate's parameter values into the engine.");
+            applyBtn.addActionListener(ev -> {
+              for (int i = 0; i < c.params.length; i++) {
+                Param p = entry.params.get(i);
+                p.value = Math.max(p.min, Math.min(p.max, c.params[i]));
+                p.apply.accept(p.value);
+              }
+              dlg.dispose();
+            });
+            row.add(applyBtn);
+            rows.add(row);
+          }
+          dlg.setContentPane(new javax.swing.JScrollPane(rows));
+          dlg.setSize(360, 120 + done.size() * 84);
+          dlg.setLocationRelativeTo(this);
+          dlg.setVisible(true);
+        });
+      }, "param-search").start();
+    });
+    controls.add(paramSearchBtn);
+
     // Presets persist engine + knob values as .properties: plain-text, diffable,
     // and loadable without any schema migration (unknown keys are simply ignored).
     JButton savePresetBtn = new JButton("Save preset");
