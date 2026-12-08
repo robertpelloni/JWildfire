@@ -49,6 +49,16 @@ public class ParticleLifeEngine {
   private float[][] matrix;
   private final Random random = new Random();
 
+  // Spatial hash (counting-sort grid) for the neighbor query. Cell size is
+  // >= radius, so every particle within the radius is inside the wrapped
+  // 3x3 cell block — the query is provably equivalent to the brute-force
+  // scan, just O(n) instead of O(n^2).
+  private int[] gridCellStart = new int[0];
+  private int[] gridCellItems = new int[0];
+  private int gridCols;
+  private int gridRows;
+  private double cellSize;
+
   public void init(int width, int height, int numParticles, int numTypes) {
     this.width = width;
     this.height = height;
@@ -88,36 +98,13 @@ public class ParticleLifeEngine {
   public void step() {
     int n = particles.size();
     Particle[] arr = particles.toArray(new Particle[0]);
+    buildGrid(arr);
+    float[] force = new float[2];
     for (int i = 0; i < n; i++) {
       Particle p = arr[i];
-      float fx = 0, fy = 0;
-      for (int j = 0; j < n; j++) {
-        if (i == j) {
-          continue;
-        }
-        Particle q = arr[j];
-        // Toroidal delta: shortest wrap-around distance, not raw subtraction.
-        float dx = q.x - p.x;
-        float dy = q.y - p.y;
-        if (dx > width / 2f) dx -= width;
-        if (dx < -width / 2f) dx += width;
-        if (dy > height / 2f) dy -= height;
-        if (dy < -height / 2f) dy += height;
-        float dist2 = dx * dx + dy * dy;
-        if (dist2 >= radius * radius || dist2 == 0) {
-          continue;
-        }
-        float dist = (float) Math.sqrt(dist2);
-        float d = dist / radius;
-        float shape = d < beta
-            ? d / beta - 1.0f                       // repulsive core
-            : 1.0f - (d - beta) / (1.0f - beta);    // matrix-scaled lobe
-        float strength = maxForce * matrix[p.type][q.type] * shape;
-        fx += strength * dx / dist;
-        fy += strength * dy / dist;
-      }
-      p.vx = (p.vx + fx) * (1.0f - friction);
-      p.vy = (p.vy + fy) * (1.0f - friction);
+      forceWithGrid(i, arr, force);
+      p.vx = (p.vx + force[0]) * (1.0f - friction);
+      p.vy = (p.vy + force[1]) * (1.0f - friction);
       // Velocity cap: without it a strong matrix lobe can accelerate particles
       // to multiple grids per step, turning the sim into teleportation soup.
       p.vx = Math.max(-maxSpeed, Math.min(maxSpeed, p.vx));
@@ -128,6 +115,113 @@ public class ParticleLifeEngine {
       p.x = wrap(p.x + p.vx, width);
       p.y = wrap(p.y + p.vy, height);
     }
+  }
+
+  void buildGrid(Particle[] arr) {
+    gridCols = Math.max(1, (int) (width / radius));
+    gridRows = Math.max(1, (int) (height / radius));
+    cellSize = (double) width / gridCols;
+    double cellSizeY = (double) height / gridRows;
+    int cells = gridCols * gridRows;
+    if (gridCellStart.length < cells + 1) {
+      gridCellStart = new int[cells + 1];
+    }
+    if (gridCellItems.length < arr.length) {
+      gridCellItems = new int[arr.length];
+    }
+    java.util.Arrays.fill(gridCellStart, 0, cells + 1, 0);
+    for (int i = 0; i < arr.length; i++) {
+      gridCellStart[cellIndex(arr[i], cellSizeY) + 1]++;
+    }
+    for (int c = 0; c < cells; c++) {
+      gridCellStart[c + 1] += gridCellStart[c];
+    }
+    int[] cursor = new int[cells];
+    for (int i = 0; i < arr.length; i++) {
+      int c = cellIndex(arr[i], cellSizeY);
+      gridCellItems[gridCellStart[c] + cursor[c]++] = i;
+    }
+  }
+
+  private int cellIndex(Particle p, double cellSizeY) {
+    int cx = Math.floorMod((int) Math.floor(p.x / cellSize), gridCols);
+    int cy = Math.floorMod((int) Math.floor(p.y / cellSizeY), gridRows);
+    return cy * gridCols + cx;
+  }
+
+  /** Grid-accelerated force on arr[i]; equivalent to {@link #forceBruteForce}. */
+  void forceWithGrid(int i, Particle[] arr, float[] forceOut) {
+    Particle p = arr[i];
+    float fx = 0, fy = 0;
+    float[] acc = new float[2];
+    double cellSizeY = (double) height / gridRows;
+    int cx = Math.floorMod((int) Math.floor(p.x / cellSize), gridCols);
+    int cy = Math.floorMod((int) Math.floor(p.y / cellSizeY), gridRows);
+    for (int oy = -1; oy <= 1; oy++) {
+      int gy = Math.floorMod(cy + oy, gridRows);
+      for (int ox = -1; ox <= 1; ox++) {
+        int gx = Math.floorMod(cx + ox, gridCols);
+        int cell = gy * gridCols + gx;
+        for (int k = gridCellStart[cell]; k < gridCellStart[cell + 1]; k++) {
+          int j = gridCellItems[k];
+          if (j == i) {
+            continue;
+          }
+          accumulate(p, arr[j], acc);
+          fx += acc[0];
+          fy += acc[1];
+        }
+      }
+    }
+    forceOut[0] = fx;
+    forceOut[1] = fy;
+  }
+
+  /**
+   * Reference implementation: the original O(n^2) scan. Kept as the
+   * correctness + performance baseline for the spatial hash (the
+   * equivalence test compares both, the benchmark times both); step() uses
+   * the grid path.
+   */
+  float[] forceBruteForce(int i, Particle[] arr) {
+    Particle p = arr[i];
+    float fx = 0, fy = 0;
+    float[] acc = new float[2];
+    for (int j = 0; j < arr.length; j++) {
+      if (i == j) {
+        continue;
+      }
+      accumulate(p, arr[j], acc);
+      fx += acc[0];
+      fy += acc[1];
+    }
+    return new float[] { fx, fy };
+  }
+
+  /** The per-pair force math — shared verbatim by both paths so only the
+   *  summation ORDER differs between brute force and the grid. */
+  private void accumulate(Particle p, Particle q, float[] out) {
+    // Toroidal delta: shortest wrap-around distance, not raw subtraction.
+    float dx = q.x - p.x;
+    float dy = q.y - p.y;
+    if (dx > width / 2f) dx -= width;
+    if (dx < -width / 2f) dx += width;
+    if (dy > height / 2f) dy -= height;
+    if (dy < -height / 2f) dy += height;
+    float dist2 = dx * dx + dy * dy;
+    if (dist2 >= radius * radius || dist2 == 0) {
+      out[0] = 0;
+      out[1] = 0;
+      return;
+    }
+    float dist = (float) Math.sqrt(dist2);
+    float d = dist / radius;
+    float shape = d < beta
+        ? d / beta - 1.0f                       // repulsive core
+        : 1.0f - (d - beta) / (1.0f - beta);    // matrix-scaled lobe
+    float strength = maxForce * matrix[p.type][q.type] * shape;
+    out[0] = strength * dx / dist;
+    out[1] = strength * dy / dist;
   }
 
     /**
