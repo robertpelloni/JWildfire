@@ -110,9 +110,12 @@ public final class VoCEngineAdapters {
   // ---------------------------------------------------------------- 3D CA
 
   /**
-   * Renders the middle Z slice of a {@link CellularAutomata3DEngine} grid.
-   * A full volume renderer needs a raymarcher (already the RaymarchingVisualizer's
-   * job); a slice proves the engine wired end-to-end without duplicating that.
+   * Renders a {@link CellularAutomata3DEngine} volume as a maximum-intensity
+   * projection (MIP): each pixel takes the brightest state along its Z column.
+   * MIP shows all activity in the volume at O(width*height*depth) cost — far
+   * cheaper than the raymarcher (which lives in RaymarchingVisualizer) while
+   * still honest about the full 3D state, unlike the earlier middle-slice view
+   * that hid everything off-plane.
    */
   public static final class Grid3DSliceAdapter implements VoCEngineAdapter {
     private final CellularAutomata3DEngine engine;
@@ -128,7 +131,7 @@ public final class VoCEngineAdapters {
 
     @Override
     public String getName() {
-      return engine.getName() + " (middle slice)";
+      return engine.getName() + " (volume MIP)";
     }
 
     @Override
@@ -155,11 +158,21 @@ public final class VoCEngineAdapters {
     @Override
     public int[] getArgb() {
       int[] vol = engine.getGridState();
+      // MIP pass: brightest raw state down each Z column wins the pixel. The
+      // raw-state buffer uses 0 = empty for every engine in the registry, so
+      // plain int comparison is a correct "intensity" ordering here.
+      int[] brightest = new int[width * height];
+      for (int z = 0; z < depth; z++) {
+        int sliceBase = z * width * height;
+        for (int i = 0; i < brightest.length && sliceBase + i < vol.length; i++) {
+          if (vol[sliceBase + i] > brightest[i]) {
+            brightest[i] = vol[sliceBase + i];
+          }
+        }
+      }
       int[] out = new int[width * height];
-      int sliceBase = (depth / 2) * width * height;
-      int n = Math.min(width * height, Math.max(0, vol.length - sliceBase));
-      for (int i = 0; i < n; i++) {
-        out[i] = palette.toArgb(vol[sliceBase + i]);
+      for (int i = 0; i < out.length; i++) {
+        out[i] = palette.toArgb(brightest[i]);
       }
       return out;
     }

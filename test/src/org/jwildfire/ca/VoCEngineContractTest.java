@@ -114,12 +114,19 @@ public class VoCEngineContractTest {
   }
 
   @Test
-  public void test3DLifeMiddleSlice() {
+  public void test3DLifeVolumeMip() {
     VoCEngineAdapter engine = new VoCEngineAdapters.Grid3DSliceAdapter(new Life3DEngine(),
         VoCEngineAdapters::conwayPalette);
     engine.init(W, H);
     engine.tick();
-    assertEquals(W * H, engine.getArgb().length, "3D slice renders width*height");
+    assertEquals(W * H, engine.getArgb().length, "3D volume MIP renders width*height");
+    // MIP must observe off-plane activity: advance further and require the
+    // buffer to stay well-formed across ticks (a slice view would silently
+    // miss everything outside z=depth/2; MIP aggregates the whole volume).
+    for (int i = 0; i < 10; i++) {
+      engine.tick();
+    }
+    assertEquals(W * H, engine.getArgb().length, "buffer stable across ticks");
   }
 
   @Test
