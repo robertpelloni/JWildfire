@@ -5,6 +5,7 @@ import org.jwildfire.ca.CellularAutomataEngine;
 import org.jwildfire.ca.abm.BoidEngine;
 import org.jwildfire.ca.abm.ParticleLifeEngine;
 import org.jwildfire.ca.abm.PhysarumEngine;
+import org.jwildfire.ca.fluid.LatticeBoltzmann3DEngine;
 import org.jwildfire.ca.fluid.LatticeBoltzmannEngine;
 import org.jwildfire.ca.fluid.SphFluidEngine;
 import org.jwildfire.ca.math.AttractorEngine;
@@ -523,6 +524,86 @@ public final class VoCEngineAdapters {
         float speed = (float) Math.sqrt(p.vx * p.vx + p.vy * p.vy);
         int v = clamp255(speed * 12.0f);
         out[y * width + x] = 0xFF000000 | (v / 3 << 16) | (v / 2 << 8) | (0x80 + v / 2);
+      }
+      return out;
+    }
+
+    @Override
+    public Object backend() {
+      return engine;
+    }
+  }
+
+  // ---------------------------------------------------------------- 3D LBM
+
+  /**
+   * Renders {@link LatticeBoltzmann3DEngine} density as a maximum-intensity
+   * projection over Z (same projection as Grid3DSliceAdapter so the two 3D
+   * previews read consistently). Obstacles render as dark cutouts — the
+   * silhouette is how you see the wake forming behind them.
+   */
+  public static final class LatticeBoltzmann3DAdapter implements VoCEngineAdapter {
+    private final LatticeBoltzmann3DEngine engine = new LatticeBoltzmann3DEngine();
+    private int width;
+    private int height;
+
+    @Override
+    public String getName() {
+      return engine.getName();
+    }
+
+    @Override
+    public void init(int width, int height) {
+      this.width = width;
+      this.height = height;
+      // Modest volume: density MIP reads well at low depth and 3D LBM is the
+      // heaviest engine here (19 populations per cell).
+      int depth = Math.max(16, Math.min(48, Math.min(width, height) / 3));
+      engine.init(width, height, depth);
+      engine.addSphereObstacle(width / 2, height / 2, depth / 2, Math.max(2, width / 12));
+    }
+
+    @Override
+    public void tick() {
+      engine.step();
+    }
+
+    @Override
+    public void randomize() {
+      // Re-init + fresh obstacle: the LBM equilibrium state is deterministic,
+      // so "randomize" means "restart the experiment".
+      init(width, height);
+    }
+
+    @Override
+    public int[] getArgb() {
+      float[] rho = engine.getDensity();
+      boolean[] obs = engine.getObstacles();
+      int w = engine.getWidth(), h = engine.getHeight(), d = engine.getDepth();
+      int[] out = new int[width * height];
+      java.util.Arrays.fill(out, 0xFF0A1428);
+      for (int y = 0; y < height && y < h; y++) {
+        for (int x = 0; x < width && x < w; x++) {
+          float best = 0;
+          boolean blocked = false;
+          for (int z = 0; z < d; z++) {
+            int cell = (z * h + y) * w + x;
+            if (obs[cell]) {
+              blocked = true; // silhouette still shows through MIP
+              break;
+            }
+            if (rho[cell] > best) {
+              best = rho[cell];
+            }
+          }
+          if (blocked) {
+            out[y * width + x] = 0xFF202838;
+          } else {
+            // Density hovers near 1.0 at rest; amplify deviations for visibility
+            int v = clamp255((best - 0.5f) * 512.0f);
+            out[y * width + x] = 0xFF000000 | (v / 3 << 16) | (v / 2 << 8) | 0xFF;
+          }
+        }
       }
       return out;
     }

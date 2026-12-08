@@ -380,6 +380,18 @@ public class VoCEnginePanel extends JPanel {
         0, 200, 5, 40, v -> ((org.jwildfire.ca.fluid.SphFluidEngine) sph.backend()).setGravity(v)));
     reg.add(sphEntry);
 
+    // --- 3D LBM ---------------------------------------------------------------
+    VoCEngineAdapters.LatticeBoltzmann3DAdapter lbm3d = new VoCEngineAdapters.LatticeBoltzmann3DAdapter();
+    EngineEntry lbm3dEntry = new EngineEntry("Lattice Boltzmann 3D (D3Q19)", "Fluid",
+        "3D D3Q19 lattice fluid with a spherical obstacle; density renders as a volume MIP with the obstacle as a dark silhouette.",
+        lbm3d);
+    // Tau/force are live-tunable: applied on the next step, no re-init.
+    lbm3dEntry.params.add(new Param("Tau x100", "LBM relaxation x100. nu=(tau-0.5)/3: low = thin fast fluid, high = thick slow fluid.",
+        51, 200, 1, 100, v -> ((org.jwildfire.ca.fluid.LatticeBoltzmann3DEngine) lbm3d.backend()).setTau(v / 100.0f)));
+    lbm3dEntry.params.add(new Param("Force x1000", "Body force driving the flow. 0 = static fluid, higher = stronger stream past the obstacle.",
+        0, 50, 1, 8, v -> ((org.jwildfire.ca.fluid.LatticeBoltzmann3DEngine) lbm3d.backend()).setForce(v / 1000.0f)));
+    reg.add(lbm3dEntry);
+
     // --- strange attractors ---------------------------------------------------
     reg.add(new EngineEntry("Lorenz attractor", "Attractors",
         "The classic butterfly: chaotic trajectory on a strange attractor (sigma=10, rho=28, beta=8/3).",

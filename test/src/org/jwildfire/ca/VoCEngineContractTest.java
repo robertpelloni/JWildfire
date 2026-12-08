@@ -210,4 +210,44 @@ public class VoCEngineContractTest {
     engine.tick();
     assertEquals(W * H, engine.getArgb().length, "buffer stable after retune");
   }
+
+  @Test
+  public void testLbm3DContract() {
+    VoCEngineAdapters.LatticeBoltzmann3DAdapter engine = new VoCEngineAdapters.LatticeBoltzmann3DAdapter();
+    engine.init(W, H);
+    for (int i = 0; i < 5; i++) {
+      engine.tick();
+    }
+    assertEquals(W * H, engine.getArgb().length, "3D LBM MIP buffer is width*height");
+
+    org.jwildfire.ca.fluid.LatticeBoltzmann3DEngine raw =
+        (org.jwildfire.ca.fluid.LatticeBoltzmann3DEngine) engine.backend();
+    int n = raw.getWidth() * raw.getHeight() * raw.getDepth();
+    assertEquals(n, raw.getDensity().length, "density field covers the whole volume");
+
+    // The adapter drops a sphere obstacle at init; MIP must render its silhouette
+    boolean anyObstacle = false;
+    for (boolean b : raw.getObstacles()) {
+      if (b) {
+        anyObstacle = true;
+        break;
+      }
+    }
+    assertTrue(anyObstacle, "sphere obstacle present");
+
+    // LBM stability contract: densities must stay finite and positive
+    for (float d : raw.getDensity()) {
+      assertTrue(Float.isFinite(d) && d > 0, "density finite and positive");
+    }
+
+    // randomize() restarts the experiment without changing buffer geometry
+    engine.randomize();
+    assertEquals(W * H, engine.getArgb().length, "buffer survives randomize");
+
+    // Live-tunable knobs accept their ranges without corrupting state
+    raw.setTau(1.5f);
+    raw.setForce(0.02f);
+    engine.tick();
+    assertEquals(W * H, engine.getArgb().length, "buffer stable after retune");
+  }
 }
