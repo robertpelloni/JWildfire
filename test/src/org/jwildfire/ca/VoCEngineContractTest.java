@@ -1,6 +1,8 @@
 package org.jwildfire.ca;
 
+import org.jwildfire.ca.abm.ParticleLife3DEngine;
 import org.jwildfire.ca.abm.ParticleLifeEngine;
+import org.jwildfire.ca.export.ObjGeometry;
 import org.jwildfire.ca.fluid.SphFluidEngine;
 import org.jwildfire.ca.ui.VoCEngineAdapters;
 import org.jwildfire.ca.ui.VoCEngineAdapters.VoCEngineAdapter;
@@ -67,6 +69,43 @@ public class VoCEngineContractTest {
     raw.setFriction(0.5f);
     engine.tick();
     assertEquals(W * H, engine.getArgb().length, "buffer stable after retune");
+  }
+
+  @Test
+  public void testParticleLife3DContract() {
+    VoCEngineAdapters.ParticleLife3DAdapter engine = new VoCEngineAdapters.ParticleLife3DAdapter();
+    engine.setNumParticles(150);
+    engine.setNumTypes(3);
+    engine.init(W, H);
+    for (int i = 0; i < 5; i++) {
+      engine.tick();
+    }
+    assertEquals(W * H, engine.getArgb().length, "Particle Life 3D buffer is width*height");
+
+    // Particles must stay inside the 3D torus after ticking (wrap on all axes;
+    // the 2D engine's single-correction wrap bug was exactly this escape)
+    ParticleLife3DEngine raw = (ParticleLife3DEngine) engine.backend();
+    assertTrue(raw.getDepth() >= 8, "volume has depth");
+    for (ParticleLife3DEngine.Particle3D p : raw.getParticles()) {
+      assertTrue(p.x >= 0 && p.x < raw.getWidth(), "particle x in bounds");
+      assertTrue(p.y >= 0 && p.y < raw.getHeight(), "particle y in bounds");
+      assertTrue(p.z >= 0 && p.z < raw.getDepth(), "particle z in bounds");
+    }
+
+    // randomize() re-rolls the matrix/types but must not change the buffer shape
+    engine.randomize();
+    assertEquals(W * H, engine.getArgb().length, "buffer survives randomize");
+
+    // Live-tunable knobs accept their ranges without corrupting state
+    raw.setRadius(30);
+    raw.setBeta(0.4f);
+    raw.setFriction(0.5f);
+    engine.tick();
+    assertEquals(W * H, engine.getArgb().length, "buffer stable after retune");
+
+    // Export gives one point per particle in volume coordinates
+    ObjGeometry geo = engine.exportGeometry();
+    assertEquals(raw.getParticles().size(), geo.points.size(), "one exported point per particle");
   }
 
   @Test

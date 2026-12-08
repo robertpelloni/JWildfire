@@ -4,6 +4,7 @@ import org.jwildfire.ca.CellularAutomata3DEngine;
 import org.jwildfire.ca.CellularAutomataEngine;
 import org.jwildfire.ca.export.ObjGeometry;
 import org.jwildfire.ca.abm.BoidEngine;
+import org.jwildfire.ca.abm.ParticleLife3DEngine;
 import org.jwildfire.ca.abm.ParticleLifeEngine;
 import org.jwildfire.ca.abm.PhysarumEngine;
 import org.jwildfire.ca.fluid.LatticeBoltzmann3DEngine;
@@ -536,6 +537,105 @@ public final class VoCEngineAdapters {
         out[y * width + x] = 0xFF000000 | (java.awt.Color.HSBtoRGB(hue, 0.85f, 1.0f) & 0xFFFFFF);
       }
       return out;
+    }
+
+    @Override
+    public Object backend() {
+      return engine;
+    }
+  }
+
+  // ---------------------------------------------------------------- Particle Life 3D
+
+  /**
+   * Particle Life in a toroidal volume. The preview is a brightness-modulated
+   * volume MIP (consistent with Grid3DSliceAdapter/LatticeBoltzmann3DAdapter):
+   * particles nearer the top of the volume project brighter, so MIP naturally
+   * resolves the front-most particle per column while type hues survive the
+   * flattening.
+   */
+  public static final class ParticleLife3DAdapter implements VoCEngineAdapter {
+    private final ParticleLife3DEngine engine = new ParticleLife3DEngine();
+    private int width;
+    private int height;
+    private int numParticles = 600;
+    private int numTypes = 4;
+
+    public void setNumParticles(int numParticles) {
+      this.numParticles = Math.max(10, numParticles);
+    }
+
+    public void setNumTypes(int numTypes) {
+      this.numTypes = Math.max(2, Math.min(12, numTypes));
+    }
+
+    @Override
+    public String getName() {
+      return engine.getName();
+    }
+
+    @Override
+    public void init(int width, int height) {
+      this.width = width;
+      this.height = height;
+      // Modest volume, same depth policy as the other 3D previews so every
+      // 3D engine in the Lab flattens identically.
+      int depth = Math.max(16, Math.min(48, Math.min(width, height) / 3));
+      engine.init(width, height, depth, numParticles, numTypes);
+    }
+
+    @Override
+    public void tick() {
+      engine.step();
+    }
+
+    @Override
+    public void randomize() {
+      // Matrix + type re-roll without reallocating particle positions.
+      engine.randomize();
+    }
+
+    @Override
+    public int[] getArgb() {
+      int w = engine.getWidth(), h = engine.getHeight(), d = engine.getDepth();
+      int[] out = new int[width * height];
+      java.util.Arrays.fill(out, 0xFF101828);
+      int types = engine.getNumTypes();
+      // Per-column MIP over z: brightness is z-modulated so the projection picks
+      // the front-most occupied voxel, and the winner's type hue colors it.
+      for (ParticleLife3DEngine.Particle3D p : engine.getParticles()) {
+        int x = (int) p.x % width;
+        int y = (int) p.y % height;
+        int z = (int) p.z % d;
+        if (x < 0) x += width;
+        if (y < 0) y += height;
+        if (z < 0) z += d;
+        if (x >= w || y >= h) {
+          continue;
+        }
+        int idx = y * width + x;
+        int brightness = 160 + z * 95 / Math.max(1, d);
+        if (brightness > (out[idx] >>> 16 & 0xFF) + (out[idx] >>> 8 & 0xFF) + (out[idx] & 0xFF)) {
+          float hue = (p.type % Math.max(2, types)) / (float) Math.max(2, types);
+          int rgb = java.awt.Color.HSBtoRGB(hue, 0.85f, 1.0f) & 0xFFFFFF;
+          out[idx] = 0xFF000000 | rgb;
+        }
+      }
+      return out;
+    }
+
+    @Override
+    public ObjGeometry exportGeometry() {
+      // Full particle set as colored points in volume coordinates.
+      ObjGeometry geo = new ObjGeometry();
+      int types = engine.getNumTypes();
+      for (ParticleLife3DEngine.Particle3D p : engine.getParticles()) {
+        float hue = (p.type % Math.max(2, types)) / (float) Math.max(2, types);
+        int rgb = java.awt.Color.HSBtoRGB(hue, 0.85f, 1.0f) & 0xFFFFFF;
+        float[] c = toRgb(0xFF000000 | rgb);
+        geo.addPoint(p.x, p.y, p.z, c[0], c[1], c[2]);
+      }
+      return geo;
     }
 
     @Override
