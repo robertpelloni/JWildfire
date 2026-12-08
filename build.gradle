@@ -105,6 +105,9 @@ dependencies {
     runtimeOnly "org.lwjgl:lwjgl-glfw::natives-linux"
     runtimeOnly "org.lwjgl:lwjgl-opengl::natives-linux"
     runtimeOnly "org.lwjgl:lwjgl-openxr::natives-linux"
+    // LWJGL Natives (Windows) - the OpenCL binding needs no module natives;
+    // it loads the system OpenCL library through the core lwjgl natives.
+    runtimeOnly "org.lwjgl:lwjgl::natives-windows"
 
     // Testing
     testImplementation 'junit:junit:4.13.2'
