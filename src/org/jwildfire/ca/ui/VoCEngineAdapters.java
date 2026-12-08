@@ -2,6 +2,7 @@ package org.jwildfire.ca.ui;
 
 import org.jwildfire.ca.CellularAutomata3DEngine;
 import org.jwildfire.ca.CellularAutomataEngine;
+import org.jwildfire.ca.export.ObjGeometry;
 import org.jwildfire.ca.abm.BoidEngine;
 import org.jwildfire.ca.abm.ParticleLifeEngine;
 import org.jwildfire.ca.abm.PhysarumEngine;
@@ -48,6 +49,15 @@ public final class VoCEngineAdapters {
      * knobs (rule numbers, reaction constants) without per-engine UI classes.
      */
     Object backend();
+
+    /**
+     * Geometry snapshot for OBJ/MTL export (cell/voxel points, trajectory
+     * polylines). Default: empty — the Export button reports "nothing to
+     * export" for adapters that do not override this.
+     */
+    default ObjGeometry exportGeometry() {
+      return new ObjGeometry();
+    }
   }
 
   /** Palette mapping for discrete cell-state integers -> ARGB. */
@@ -102,6 +112,21 @@ public final class VoCEngineAdapters {
         out[i] = palette.toArgb(state[i]);
       }
       return out;
+    }
+
+    @Override
+    public ObjGeometry exportGeometry() {
+      // Live cells as colored points on the z=0 plane.
+      ObjGeometry geo = new ObjGeometry();
+      int[] state = engine.getGridState();
+      int n = Math.min(state.length, width * height);
+      for (int i = 0; i < n; i++) {
+        if (state[i] != 0) {
+          float[] c = toRgb(palette.toArgb(state[i]));
+          geo.addPoint(i % width, i / width, 0, c[0], c[1], c[2]);
+        }
+      }
+      return geo;
     }
 
     @Override
@@ -178,6 +203,25 @@ public final class VoCEngineAdapters {
         out[i] = palette.toArgb(brightest[i]);
       }
       return out;
+    }
+
+    @Override
+    public ObjGeometry exportGeometry() {
+      // Export the FULL voxel set (not the MIP projection — the export is for
+      // 3D use; the MIP is only how the 2D preview flattens it).
+      ObjGeometry geo = new ObjGeometry();
+      int[] vol = engine.getGridState();
+      int plane = width * height;
+      for (int z = 0; z < depth; z++) {
+        int base = z * plane;
+        for (int i = 0; i < plane && base + i < vol.length; i++) {
+          if (vol[base + i] != 0) {
+            float[] c = toRgb(palette.toArgb(vol[base + i]));
+            geo.addPoint(i % width, i / width, z, c[0], c[1], c[2]);
+          }
+        }
+      }
+      return geo;
     }
 
     @Override
@@ -355,6 +399,9 @@ public final class VoCEngineAdapters {
     private int width;
     private int height;
     private int[] canvas;
+    /** Raw trajectory kept for OBJ polyline export (engine coordinates). */
+    private final java.util.List<float[]> trace = new java.util.ArrayList<>();
+    private static final int MAX_TRACE = 200_000;
 
     public AttractorAdapter(AttractorEngine engine) {
       this.engine = engine;
@@ -376,6 +423,10 @@ public final class VoCEngineAdapters {
     @Override
     public void tick() {
       engine.step();
+      // Keep the raw trajectory for OBJ polyline export.
+      if (trace.size() < MAX_TRACE) {
+        trace.add(new float[] { (float) engine.getX(), (float) engine.getY(), (float) engine.getZ() });
+      }
       if (canvas == null) {
         return;
       }
@@ -390,6 +441,7 @@ public final class VoCEngineAdapters {
     @Override
     public void randomize() {
       java.util.Arrays.fill(canvas, 0xFF101828);
+      trace.clear();
       // Small non-zero start: (0,0,0) is a fixed point for both attractors.
       engine.init(0.1, 0.0, 0.0);
     }
@@ -397,6 +449,25 @@ public final class VoCEngineAdapters {
     @Override
     public int[] getArgb() {
       return canvas.clone();
+    }
+
+    @Override
+    public ObjGeometry exportGeometry() {
+      // Polyline in raw engine coordinates — the canonical 3D shape of the
+      // attractor, not the 2D pixel projection the preview shows.
+      ObjGeometry geo = new ObjGeometry();
+      if (trace.isEmpty()) {
+        return geo;
+      }
+      float[] p0 = trace.get(0);
+      int prev = geo.addVertex(p0[0], p0[1], p0[2], 0.5f, 0.8f, 1.0f);
+      for (int i = 1; i < trace.size(); i++) {
+        float[] p = trace.get(i);
+        int cur = geo.addVertex(p[0], p[1], p[2], 0.5f, 0.8f, 1.0f);
+        geo.addLineSegment(prev, cur);
+        prev = cur;
+      }
+      return geo;
     }
 
     @Override
@@ -642,5 +713,10 @@ public final class VoCEngineAdapters {
 
   private static int clamp255(int v) {
     return v < 0 ? 0 : Math.min(255, v);
+  }
+
+  /** Unpack a palette ARGB int to 0..1 RGB floats for OBJ export. */
+  static float[] toRgb(int argb) {
+    return new float[] { ((argb >> 16) & 0xFF) / 255f, ((argb >> 8) & 0xFF) / 255f, (argb & 0xFF) / 255f };
   }
 }

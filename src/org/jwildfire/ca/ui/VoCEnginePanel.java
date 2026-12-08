@@ -6,6 +6,8 @@ import org.jwildfire.ca.GrayScottEngine;
 import org.jwildfire.ca.HodgepodgeEngine;
 import org.jwildfire.ca.abm.BoidEngine;
 import org.jwildfire.ca.abm.PhysarumEngine;
+import org.jwildfire.ca.export.ObjGeometry;
+import org.jwildfire.ca.export.VoCObjExporter;
 import org.jwildfire.ca.ui.VoCEngineAdapters.AttractorAdapter;
 import org.jwildfire.ca.ui.VoCEngineAdapters.BoidsAdapter;
 import org.jwildfire.ca.ui.VoCEngineAdapters.FluidAdapter;
@@ -45,6 +47,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Properties;
 import java.util.function.Consumer;
 
@@ -229,8 +232,35 @@ public class VoCEnginePanel extends JPanel {
             "Load preset", JOptionPane.WARNING_MESSAGE);
       }
     });
+    JButton exportObjBtn = new JButton("Export OBJ");
+    exportObjBtn.setToolTipText("Export the current engine's state as a Wavefront OBJ + MTL pair (3D CA voxels as colored points, attractor traces as polylines).");
+    exportObjBtn.addActionListener(e -> {
+      ObjGeometry geo = current.adapter.exportGeometry();
+      if (geo.isEmpty()) {
+        JOptionPane.showMessageDialog(this, "This engine has no exportable geometry yet.",
+            "Export OBJ", JOptionPane.INFORMATION_MESSAGE);
+        return;
+      }
+      JFileChooser fc = new JFileChooser();
+      fc.setDialogTitle("Export engine state as OBJ + MTL");
+      if (fc.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
+        return;
+      }
+      String path = fc.getSelectedFile().getAbsolutePath();
+      String lower = path.toLowerCase(Locale.US);
+      if (lower.endsWith(".obj") || lower.endsWith(".mtl")) {
+        path = path.substring(0, path.lastIndexOf('.'));
+      }
+      try {
+        VoCObjExporter.write(geo, path);
+      } catch (RuntimeException ex) {
+        JOptionPane.showMessageDialog(this, "Could not export OBJ: " + ex.getMessage(),
+            "Export OBJ", JOptionPane.ERROR_MESSAGE);
+      }
+    });
     controls.add(savePresetBtn);
     controls.add(loadPresetBtn);
+    controls.add(exportObjBtn);
     left.add(controls);
 
     add(left, BorderLayout.WEST);
