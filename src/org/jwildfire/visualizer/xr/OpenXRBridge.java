@@ -41,11 +41,15 @@ import org.lwjgl.system.MemoryStack;
  * loader/runtime is present — the desktop must keep working without a
  * headset, exactly like the FFM bridges.
  *
- * <p><b>Follow-up (documented, not claimed):</b> the per-eye frame loop —
- * session creation, swapchain image acquisition, and handing
- * {@code VoCEngineAdapters}/{@code Visualizer} frames to the compositor via
- * {@code XR_KHR_opengl_enable} — needs a GL graphics binding and belongs to a
- * later iteration.</p>
+ * <p><b>Per-eye frame loop (landed in headless form):</b> the loop's
+ * orchestration and geometry layers now live in {@link XrFrameLoop}
+ * (wait/begin/locate/acquire/render/release/end/submit over seams that map
+ * 1:1 to the runtime calls), {@link XrStereoMath} (FOV-angle projections,
+ * IPD eye placement) and {@link StereoSbsRenderer} (engine frames &rarr;
+ * side-by-side stereo). The remaining runtime-gated piece is the GL graphics
+ * binding + swapchain image acquisition ({@code XR_KHR_opengl_enable},
+ * {@code xrAcquireSwapchainImage}), which needs both a headset and a GL
+ * context and plugs in behind {@code XrFrameLoop.FrameSession} unchanged.</p>
  */
 public final class OpenXRBridge implements AutoCloseable {
 

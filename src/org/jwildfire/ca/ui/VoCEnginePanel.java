@@ -649,6 +649,42 @@ public class VoCEnginePanel extends JPanel {
     controls.add(vocImportBtn);
     controls.add(vocExportBtn);
     controls.add(exportObjBtn);
+
+    // Stereo SBS: the headless form of the OpenXR per-eye frame loop. Renders
+    // the current engine geometry twice (left/right eye via XrStereoMath FOV
+    // projections) into one side-by-side PNG any VR photo viewer shows in 3D.
+    JButton stereoSbsBtn = new JButton("Stereo SBS...");
+    stereoSbsBtn.setToolTipText("Render the current engine's geometry as a side-by-side stereoscopic PNG (left/right eye views from the OpenXR per-eye projections, gentle 2.5% stereo separation). Load it into any VR photo viewer or SBS player for real depth.");
+    stereoSbsBtn.addActionListener(e -> {
+      if (current == null) {
+        return;
+      }
+      ObjGeometry geo = current.adapter.exportGeometry();
+      if (geo == null || geo.isEmpty()) {
+        JOptionPane.showMessageDialog(this, "This engine has no exportable geometry yet.",
+            "Stereo SBS", JOptionPane.INFORMATION_MESSAGE);
+        return;
+      }
+      JFileChooser fc = new JFileChooser();
+      fc.setDialogTitle("Save side-by-side stereo preview");
+      if (fc.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
+        return;
+      }
+      String path = fc.getSelectedFile().getAbsolutePath();
+      if (!path.toLowerCase(Locale.US).endsWith(".png")) {
+        path += ".png";
+      }
+      try {
+        int[] argb = org.jwildfire.visualizer.xr.StereoSbsRenderer.renderSbs(geo, 640, 480);
+        BufferedImage img = new BufferedImage(1280, 480, BufferedImage.TYPE_INT_ARGB);
+        img.setRGB(0, 0, 1280, 480, argb, 0, 1280);
+        javax.imageio.ImageIO.write(img, "png", new File(path));
+      } catch (RuntimeException | IOException ex) {
+        JOptionPane.showMessageDialog(this, "Could not write stereo preview: " + ex.getMessage(),
+            "Stereo SBS", JOptionPane.ERROR_MESSAGE);
+      }
+    });
+    controls.add(stereoSbsBtn);
     left.add(controls);
 
     add(left, BorderLayout.WEST);
