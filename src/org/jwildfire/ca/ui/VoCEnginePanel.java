@@ -13,6 +13,7 @@ import org.jwildfire.ca.export.VoCObjExporter;
 import org.jwildfire.ca.fluid.LatticeBoltzmannEngine;
 import org.jwildfire.ca.fluid.LatticeBoltzmann3DEngine;
 import org.jwildfire.ca.fluid.LatticeBoltzmann3DGpu;
+import org.jwildfire.ca.export.WebmEncoder;
 import org.jwildfire.ca.fluid.LatticeBoltzmannGpu;
 import org.jwildfire.ca.fluid.SphFluidEngine;
 import org.jwildfire.ca.fluid.SphGpu;
@@ -350,6 +351,74 @@ public class VoCEnginePanel extends JPanel {
       }, "voc-timeline-recorder").start();
     });
     controls.add(recordBtn);
+
+    // WebM export: encode a recorded numbered frame sequence to one VP9
+    // video via the ffmpeg wrapper. Availability is probed first (honest
+    // denial dialog; GIF remains the no-dependency fallback), and the encode
+    // runs on a worker thread - ffmpeg on a large sequence is not a UI-thread
+    // job. A failed encode never leaves a plausible-looking .webm behind.
+    JButton exportWebmBtn = new JButton("Export WebM...");
+    exportWebmBtn.setToolTipText("Encode numbered PNG frames (as written by Record frames...) into one WebM (VP9) video using ffmpeg. Requires ffmpeg on PATH - checked on use; without it you get a named diagnostic instead of a broken file. The GIF written at record time stays the no-dependency fallback.");
+    exportWebmBtn.addActionListener(e -> {
+      String denial = WebmEncoder.availabilityMessage();
+      if (denial != null) {
+        JOptionPane.showMessageDialog(this, denial, "Export WebM", JOptionPane.WARNING_MESSAGE);
+        return;
+      }
+      JFileChooser dirChooser = new JFileChooser();
+      dirChooser.setDialogTitle("Choose folder with numbered frames (name_0000.png, name_0001.png, ...)");
+      dirChooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+      if (dirChooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
+        return;
+      }
+      final File framesDir = dirChooser.getSelectedFile();
+      String baseInput = JOptionPane.showInputDialog(this,
+          "Frame name prefix (the part before _0000.png):", "Export WebM",
+          JOptionPane.QUESTION_MESSAGE);
+      if (baseInput == null || baseInput.isBlank()) {
+        return;
+      }
+      String fpsInput = JOptionPane.showInputDialog(this,
+          "Frames per second:", "30", JOptionPane.QUESTION_MESSAGE);
+      if (fpsInput == null || fpsInput.isBlank()) {
+        return;
+      }
+      final double fps;
+      try {
+        fps = Double.parseDouble(fpsInput.trim());
+        if (!(fps > 0)) {
+          throw new NumberFormatException("not positive");
+        }
+      } catch (NumberFormatException ex) {
+        JOptionPane.showMessageDialog(this, "fps must be a positive number.",
+            "Export WebM", JOptionPane.WARNING_MESSAGE);
+        return;
+      }
+      JFileChooser outChooser = new JFileChooser();
+      outChooser.setDialogTitle("Choose output .webm file");
+      outChooser.setSelectedFile(new File(framesDir, baseInput.trim() + ".webm"));
+      if (outChooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
+        return;
+      }
+      final String base = baseInput.trim();
+      final File outFile = outChooser.getSelectedFile();
+      exportWebmBtn.setEnabled(false);
+      new Thread(() -> {
+        try {
+          new WebmEncoder().encode(framesDir, base, fps, outFile);
+          SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this,
+              "Wrote " + outFile.getName() + " (" + outFile.length() + " bytes).",
+              "Export WebM", JOptionPane.INFORMATION_MESSAGE));
+        } catch (IOException | RuntimeException ex) {
+          SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this,
+              "WebM export failed: " + ex.getMessage(),
+              "Export WebM", JOptionPane.WARNING_MESSAGE));
+        } finally {
+          SwingUtilities.invokeLater(() -> exportWebmBtn.setEnabled(true));
+        }
+      }, "voc-webm-export").start();
+    });
+    controls.add(exportWebmBtn);
 
     // Param search: random-restart sweeps ranking engine states by edge
     // density (the ParamSearch core is headless; this button drives it).
