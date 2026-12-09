@@ -1909,6 +1909,76 @@ public class TinaController implements FlameHolder, LayerHolder, ScriptRunnerEnv
     TinaFieldEdits.xFormTextFieldReset(fieldEditSession, fieldEditView, pSlider, pTextField, pProperty, pSliderScale);
   }
 
+  // Palette/file dispatch is delegated to TinaPaletteOps (decomposition
+  // slice 3); these hooks supply the state and refresh callbacks it needs.
+
+  private final TinaPaletteOps.Hooks fieldPaletteOpsHooks = new TinaPaletteOps.Hooks() {
+    @Override
+    public Flame currentFlame() {
+      return TinaController.this.getCurrFlame();
+    }
+
+    @Override
+    public Layer currentLayer() {
+      return TinaController.this.getCurrLayer();
+    }
+
+    @Override
+    public List<RGBColor> paletteKeyFrames() {
+      return data.paletteKeyFrames;
+    }
+
+    @Override
+    public void setPaletteKeyFrames(List<RGBColor> pKeyFrames) {
+      data.paletteKeyFrames = pKeyFrames;
+    }
+
+    @Override
+    public int paletteRandomPointCount() {
+      return Integer.parseInt(data.paletteRandomPointsREd.getText());
+    }
+
+    @Override
+    public String paletteRandomGeneratorName() {
+      return (String) data.paletteRandomGeneratorCmb.getSelectedItem();
+    }
+
+    @Override
+    public boolean paletteFadeSelected() {
+      return data.paletteFadeColorsCBx.isSelected();
+    }
+
+    @Override
+    public boolean paletteUniformWidthSelected() {
+      return data.paletteUniformWidthCBx.isSelected();
+    }
+
+    @Override
+    public void saveUndoPoint() {
+      TinaController.this.saveUndoPoint();
+    }
+
+    @Override
+    public void setLastGradient(RGBPalette pPalette) {
+      TinaController.this.setLastGradient(pPalette);
+    }
+
+    @Override
+    public void refreshPaletteUI(RGBPalette pPalette) {
+      TinaController.this.refreshPaletteUI(pPalette);
+    }
+
+    @Override
+    public void rebuildPaletteColorsTable() {
+      TinaController.this.refreshPaletteColorsTable();
+    }
+
+    @Override
+    public void refreshFlameImage() {
+      TinaController.this.refreshFlameImage(true, false, 1, true, false);
+    }
+  };
+
   public void loadFlameButton_actionPerformed(ActionEvent e) {
     try {
       File file = FileDialogTools.selectFlameFileForOpen(mainEditorFrame, centerPanel,  null);
@@ -1947,37 +2017,15 @@ public class TinaController implements FlameHolder, LayerHolder, ScriptRunnerEnv
   }
 
   private boolean appendToFlame(Flame pSrc) {
-    Flame destFlame = getCurrFlame();
-    for (Layer layer : pSrc.getLayers()) {
-      destFlame.getLayers().add(layer);
-    }
-    return pSrc.getLayers().size() > 0;
+    return TinaPaletteOps.appendLayers(getCurrFlame(), pSrc);
   }
 
   public void randomPaletteButton_actionPerformed(ActionEvent e) {
-    if (getCurrFlame() != null) {
-      RandomGradientGenerator gradientGen = RandomGradientGeneratorList.getRandomGradientGeneratorInstance((String) data.paletteRandomGeneratorCmb.getSelectedItem());
-      data.paletteKeyFrames = gradientGen.generateKeyFrames(Integer.parseInt(data.paletteRandomPointsREd.getText()));
-      refreshPaletteColorsTable();
-      RGBPalette palette = RandomGradientGenerator.generatePalette(data.paletteKeyFrames, data.paletteFadeColorsCBx.isSelected(), data.paletteUniformWidthCBx.isSelected());
-      saveUndoPoint();
-      getCurrLayer().setPalette(palette);
-      setLastGradient(palette);
-      refreshPaletteUI(palette);
-      refreshFlameImage(true, false, 1, true, false);
-    }
+    TinaPaletteOps.randomPalette(fieldPaletteOpsHooks);
   }
 
   public void tinaCreateSimilarPaletteButton_actionPerformed(ActionEvent e) {
-    if (getCurrFlame() != null && getCurrLayer() != null) {
-      saveUndoPoint();
-      data.paletteKeyFrames = new SimilarGradientCreator().createKeyFrames(getCurrLayer().getPalette().getTransformedColors());
-      RGBPalette palette = RandomGradientGenerator.generatePalette(data.paletteKeyFrames, data.paletteFadeColorsCBx.isSelected(), data.paletteUniformWidthCBx.isSelected());
-      getCurrLayer().setPalette(palette);
-      setLastGradient(palette);
-      refreshPaletteUI(palette);
-      refreshFlameImage(true, false, 1, true, false);
-    }
+    TinaPaletteOps.similarPalette(fieldPaletteOpsHooks);
   }
 
   public void grabPaletteFromFlameButton_actionPerformed(ActionEvent e) {
@@ -1985,14 +2033,7 @@ public class TinaController implements FlameHolder, LayerHolder, ScriptRunnerEnv
     if (file!=null) {
       List<Flame> flames = new FlameReader(prefs).readFlames(file.getAbsolutePath());
       Flame flame = flames.get(0);
-      RGBPalette palette = flame.getFirstLayer().getPalette();
-      data.paletteKeyFrames = null;
-      saveUndoPoint();
-      getCurrLayer().setPalette(palette);
-      setLastGradient(palette);
-      refreshPaletteColorsTable();
-      refreshPaletteUI(palette);
-      refreshFlameImage(true, false, 1, true, false);
+      TinaPaletteOps.grabPalette(fieldPaletteOpsHooks, flame.getFirstLayer().getPalette());
     }
   }
 
