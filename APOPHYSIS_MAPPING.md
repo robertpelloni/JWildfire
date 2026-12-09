@@ -29,6 +29,11 @@ registered in `VariationFuncList.java`. Ingestion targets that list.
   Secant — dispositions resolved 2026-12-08 (v1.0.75, see the table below:
   two covered, one ingested as `SecantFunc`). True gap closed.
 
+**Source-repo status (2026-12-08, v1.0.97):** with the ingest complete, the
+apophysis-j standalone repo has been converted to an **archive/reference
+module** (its `ARCHIVE.md` carries the disposition table and revival guide);
+the GitHub repository-archive flag remains an owner action.
+
 ## Shared formulas (38, exact name match)
 
 arch, bipolar, blade, boarders, butterfly, circlize, conic, cross, curve,
