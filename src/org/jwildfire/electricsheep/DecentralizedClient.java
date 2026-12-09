@@ -1,16 +1,16 @@
 /*
-  JWildfire - an image and animation processor written in Java 
+  JWildfire - an image and animation processor written in Java
   Copyright (C) 1995-2011 Andreas Maschke
 
-  This is free software; you can redistribute it and/or modify it under the terms of the GNU Lesser 
-  General Public License as published by the Free Software Foundation; either version 2.1 of the 
+  This is free software; you can redistribute it and/or modify it under the terms of the GNU Lesser
+  General Public License as published by the Free Software Foundation; either version 2.1 of the
   License, or (at your option) any later version.
- 
-  This software is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without 
-  even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU 
+
+  This software is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+  even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
   Lesser General Public License for more details.
 
-  You should have received a copy of the GNU Lesser General Public License along with this software; 
+  You should have received a copy of the GNU Lesser General Public License along with this software;
   if not, write to the Free Software Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA
   02110-1301 USA.
 */
@@ -25,6 +25,9 @@ import java.util.Base64;
 import java.util.Objects;
 import java.util.Optional;
 
+import org.jwildfire.electricsheep.ipfs.IpfsCid;
+import org.jwildfire.electricsheep.ipfs.IpfsGenomeMirror;
+
 /**
  * Electric Sheep decentralized rendering client — the TODO's
  * DecentralizedClient: NIO socket connections, polling the tracking server for
@@ -32,12 +35,22 @@ import java.util.Optional;
  *
  * <p>Wire protocol: one JSON object per line (UTF-8, {@code \n} terminated):</p>
  * <pre>
- *   client -&gt; server  {"type":"poll"}
- *   server -&gt; client  {"type":"job","jobId":"...","frames":N,"payload":"..."}
+ *   client -> server  {"type":"poll"}
+ *   server -> client  {"type":"job","jobId":"...","frames":N,"payload":"..."}
  *                 or  {"type":"idle"}
- *   client -&gt; server  {"type":"result","jobId":"...","frame":n,"data":"&lt;base64&gt;"}
- *   server -&gt; client  {"type":"ack","jobId":"..."}
+ *   client -> server  {"type":"result","jobId":"...","frame":n,"data":"<base64>"}
+ *                 or  {"type":"result-cid","jobId":"...","frame":n,"cid":"..."}
+ *   server -> client  {"type":"ack","jobId":"..."}
  * </pre>
+ *
+ * <p><b>IPFS phase 2:</b> with an {@link IpfsGenomeMirror} attached
+ * ({@link #withIpfsMirror}), job payloads of the form {@code ipfs:<cid>}
+ * resolve through the verified mirror to the genome bytes before the job is
+ * handed to the caller, and {@link #submitFrameByCid} publishes frames as
+ * content-addressed blocks and sends only the CID. Legacy servers and legacy
+ * inline payloads keep working unchanged — the mirror is opportunistic, never
+ * required, so an IPFS daemon being down cannot take the client offline
+ * (graceful-degradation contract).</p>
  *
  * <p>Transport and protocol failures surface as {@link IOException}; bad
  * arguments as {@link IllegalArgumentException}. The client is
@@ -56,6 +69,9 @@ public final class DecentralizedClient implements AutoCloseable {
     }
   }
 
+  /** Prefix marking a job payload as an IPFS CID reference rather than inline genome XML. */
+  public static final String IPFS_PAYLOAD_PREFIX = "ipfs:";
+
   private static final int MAX_LINE_BYTES = 64 * 1024 * 1024; // frame results are base64 blobs
 
   private final String host;
@@ -64,6 +80,8 @@ public final class DecentralizedClient implements AutoCloseable {
   private SocketChannel channel;
   private final ByteBuffer readBuffer = ByteBuffer.allocate(8192);
   private final StringBuilder lineAccumulator = new StringBuilder();
+  /** Optional; null = legacy inline-only mode (phase 1 behavior). */
+  private IpfsGenomeMirror ipfsMirror;
 
   public DecentralizedClient(String host, int port) {
     this(host, port, 30_000);
@@ -85,6 +103,20 @@ public final class DecentralizedClient implements AutoCloseable {
   }
 
   /**
+   * Attach (or detach, with null) the verified IPFS mirror for genome/frame
+   * exchange. Fluent: returns this client.
+   */
+  public DecentralizedClient withIpfsMirror(IpfsGenomeMirror mirror) {
+    this.ipfsMirror = mirror;
+    return this;
+  }
+
+  /** The attached mirror, or null in legacy inline-only mode. */
+  public IpfsGenomeMirror ipfsMirror() {
+    return ipfsMirror;
+  }
+
+  /**
    * Poll the tracking server for work.
    *
    * @return the next job, or empty when the server has none
@@ -102,11 +134,34 @@ public final class DecentralizedClient implements AutoCloseable {
     int frames = (int) Protocol.numberField(response, "frames");
     String jobId = Protocol.stringField(response, "jobId");
     String payload = Protocol.stringField(response, "payload");
+    if (payload.startsWith(IPFS_PAYLOAD_PREFIX)) {
+      // Resolve the CID reference to verified genome bytes before handing the
+      // job on: callers keep seeing plain genome XML regardless of transport.
+      payload = resolveIpfsPayload(payload);
+    }
     return Optional.of(new RenderJob(jobId, frames, payload));
   }
 
   /**
-   * Submit one finished frame for a job and await the server's ack.
+   * Resolve an {@code ipfs:<cid>} payload through the verified mirror.
+   * The fetch verifies the content address, so a poisoned mirror cannot
+   * substitute a different genome for this job. Without a mirror attached the
+   * genome is genuinely unavailable — a named IOException, not a silent empty
+   * job, and never a fabricated payload.
+   */
+  private String resolveIpfsPayload(String payload) throws IOException {
+    if (ipfsMirror == null) {
+      throw new IOException("job payload references IPFS (" + payload
+          + ") but no IPFS mirror is configured; attach one via withIpfsMirror()");
+    }
+    String cid = payload.substring(IPFS_PAYLOAD_PREFIX.length());
+    byte[] genome = ipfsMirror.fetchGenome(cid);
+    return new String(genome, StandardCharsets.UTF_8);
+  }
+
+  /**
+   * Submit one finished frame for a job and await the server's ack
+   * (legacy inline path: the frame bytes travel as base64 in the message).
    *
    * @param job        the job this frame belongs to
    * @param frameIndex zero-based frame index inside the job
@@ -121,6 +176,38 @@ public final class DecentralizedClient implements AutoCloseable {
     String data = Base64.getEncoder().encodeToString(frameData);
     sendLine("{\"type\":\"result\",\"jobId\":" + Protocol.quote(job.jobId())
         + ",\"frame\":" + frameIndex + ",\"data\":" + Protocol.quote(data) + "}");
+    awaitAck(job);
+  }
+
+  /**
+   * Submit one finished frame via IPFS (phase 2): publish the frame as a
+   * content-addressed block (verified before and after the transport hop by
+   * {@link IpfsGenomeMirror#publish}), then send only its CID. The frame bytes
+   * can be re-fetched by anyone who has the CID — this is the frame-exchange
+   * half of the IPFS migration. Returns the published CID.
+   *
+   * <p>Requires {@link #withIpfsMirror}; legacy servers that only understand
+   * inline results keep using {@link #submitFrame}.</p>
+   */
+  public String submitFrameByCid(RenderJob job, int frameIndex, byte[] frameData) throws IOException {
+    Objects.requireNonNull(job, "job == null");
+    Objects.requireNonNull(frameData, "frameData == null");
+    if (frameIndex < 0 || frameIndex >= job.frames()) {
+      throw new IllegalArgumentException("frameIndex out of [0," + job.frames() + "): " + frameIndex);
+    }
+    if (ipfsMirror == null) {
+      throw new IllegalStateException(
+          "no IPFS mirror configured; use submitFrame() for the legacy inline path");
+    }
+    IpfsCid cid = ipfsMirror.publish(frameData);
+    sendLine("{\"type\":\"result-cid\",\"jobId\":" + Protocol.quote(job.jobId())
+        + ",\"frame\":" + frameIndex + ",\"cid\":" + Protocol.quote(cid.toString()) + "}");
+    awaitAck(job);
+    return cid.toString();
+  }
+
+  /** Shared ack handshake for both submission paths. */
+  private void awaitAck(RenderJob job) throws IOException {
     String response = readLine();
     String type = Protocol.stringField(response, "type");
     if (!"ack".equals(type)) {

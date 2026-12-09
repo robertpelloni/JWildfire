@@ -38,14 +38,20 @@ public class ElectricSheepFrame extends JFrame {
         JFXPanel jfxPanel = new JFXPanel();
         add(jfxPanel, BorderLayout.CENTER);
 
-        // IPFS genome mirror (phase 1 of the tracker->IPFS migration): fetch a
-        // genome XML by content ID and save it locally. Deliberately a Swing
-        // toolbar beside the JavaFX UI - the render client is untouched.
+        // IPFS genome exchange (phases 1-2 of the tracker->IPFS migration):
+        // fetch a genome XML by content ID (verified download) or publish one
+        // (verified upload whose CID round-trips). Deliberately a Swing
+        // toolbar beside the JavaFX UI - the render protocol itself is opted
+        // into IPFS separately via DecentralizedClient.withIpfsMirror().
         JButton fetchGenomeBtn = new JButton("Fetch genome (IPFS)...");
         fetchGenomeBtn.setToolTipText("Download a fractal genome XML from an IPFS mirror by its content ID (CID). The download is verified against the CID, so a poisoned mirror can never substitute a different genome. Requires a local IPFS daemon (http://127.0.0.1:5001).");
         fetchGenomeBtn.addActionListener(e -> fetchGenomeByCid());
+        JButton publishGenomeBtn = new JButton("Publish genome (IPFS)...");
+        publishGenomeBtn.setToolTipText("Publish a fractal genome XML to IPFS and get its content ID (CID) to share. The upload is verified both ways: the returned CID must match the locally computed one, and a round-trip fetch must return byte-identical content. Requires a local IPFS daemon (http://127.0.0.1:5001).");
+        publishGenomeBtn.addActionListener(e -> publishGenomeToIpfs());
         JPanel ipfsBar = new JPanel(new FlowLayout(FlowLayout.LEFT));
         ipfsBar.add(fetchGenomeBtn);
+        ipfsBar.add(publishGenomeBtn);
         add(ipfsBar, BorderLayout.SOUTH);
 
         Platform.runLater(() -> {
@@ -113,5 +119,43 @@ public class ElectricSheepFrame extends JFrame {
                 "Could not save genome: " + ex.getMessage(),
                 "Fetch genome (IPFS)", JOptionPane.ERROR_MESSAGE);
         }
+    }
+
+    /**
+     * Verified-publish flow (phase 2): pick a local genome XML, publish it to
+     * IPFS under its content address (the mirror verifies the daemon's naming
+     * and a round-trip before trusting it), then show the shareable CID. All
+     * failure modes land in one honest dialog - a wrong CID is never shown.
+     */
+    private void publishGenomeToIpfs() {
+        JFileChooser fc = new JFileChooser();
+        fc.setDialogTitle("Choose genome XML to publish");
+        if (fc.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+        byte[] genome;
+        try {
+            genome = java.nio.file.Files.readAllBytes(fc.getSelectedFile().toPath());
+        } catch (IOException ex) {
+            JOptionPane.showMessageDialog(this,
+                "Could not read genome: " + ex.getMessage(),
+                "Publish genome (IPFS)", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+        org.jwildfire.electricsheep.ipfs.IpfsGenomeMirror mirror =
+            new org.jwildfire.electricsheep.ipfs.IpfsGenomeMirror(
+                new org.jwildfire.electricsheep.ipfs.HttpIpfsTransport());
+        String cid;
+        try {
+            cid = mirror.publish(genome).toString();
+        } catch (IOException | RuntimeException ex) {
+            JOptionPane.showMessageDialog(this,
+                "Could not publish genome: " + ex.getMessage(),
+                "Publish genome (IPFS)", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        JOptionPane.showMessageDialog(this,
+            "Published verified genome (" + genome.length + " bytes).\nCID (share this):\n" + cid,
+            "Publish genome (IPFS)", JOptionPane.INFORMATION_MESSAGE);
     }
 }

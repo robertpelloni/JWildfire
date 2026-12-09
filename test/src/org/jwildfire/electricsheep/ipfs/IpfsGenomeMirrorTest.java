@@ -11,19 +11,28 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 /**
- * Mirror contracts — the phase-1 IPFS migration's trust model. The load-
- * bearing property: content is verified against the requested CID before it
- * is returned or cached, so a poisoned transport can never make the mirror
- * hand out a genome that does not match its name. All headless: the transport
- * is an in-memory fake.
+ * Mirror contracts — the IPFS migration's trust model. The load-bearing
+ * property: content is verified against its CID before it is returned or
+ * cached, and (phase 2) before AND after the publish hop, so a poisoned
+ * transport can never make the mirror hand out — or silently misname — a
+ * genome that does not match its name. All headless: the transport is an
+ * in-memory fake.
  */
 public class IpfsGenomeMirrorTest {
 
-  /** Transport serving a fixed blob for any CID, or throwing on demand. */
+  /**
+   * Transport serving a fixed blob for any CID, or throwing on demand.
+   * put() behaves like a well-formed daemon by default (names content with its
+   * true CID) but can lie (lieAboutCid) or fail (putFailWith) on demand.
+   */
   private static final class FakeTransport implements IpfsTransport {
     byte[] serve;
     IOException failWith;
+    IOException putFailWith;
+    IpfsCid lieAboutCid;
+    boolean putReturnsNull;
     final AtomicInteger calls = new AtomicInteger();
+    final AtomicInteger puts = new AtomicInteger();
 
     @Override
     public byte[] fetch(IpfsCid cid) throws IOException {
@@ -32,6 +41,18 @@ public class IpfsGenomeMirrorTest {
         throw failWith;
       }
       return serve;
+    }
+
+    @Override
+    public IpfsCid put(byte[] content) throws IOException {
+      puts.incrementAndGet();
+      if (putFailWith != null) {
+        throw putFailWith;
+      }
+      if (putReturnsNull) {
+        return null; // a broken seam must fail loudly at the mirror, not NPE
+      }
+      return lieAboutCid != null ? lieAboutCid : IpfsCid.of(content);
     }
   }
 
@@ -128,5 +149,73 @@ public class IpfsGenomeMirrorTest {
     assertEquals(0, mirror.cachedCount());
     assertThrows(IllegalArgumentException.class, () -> mirror.putVerified(null));
     assertThrows(NullPointerException.class, () -> new IpfsGenomeMirror(null));
+  }
+
+  // ------------------------------------------------------------------
+  // Phase 2: verified publish — content addressed before AND after the hop
+  // ------------------------------------------------------------------
+
+  @Test
+  public void publishReturnsLocalContentAddressAndCaches() throws Exception {
+    FakeTransport transport = new FakeTransport();
+    transport.serve = GENOME; // round-trip fetch returns exactly what was published
+    IpfsGenomeMirror mirror = new IpfsGenomeMirror(transport);
+    IpfsCid cid = mirror.publish(GENOME);
+    assertEquals(IpfsCid.of(GENOME).toString(), cid.toString(),
+        "the returned CID is the locally-computed content address");
+    assertEquals(1, transport.puts.get(), "one publish hit the transport");
+    assertEquals(1, mirror.cachedCount(), "verified published content joins the cache");
+    // and it is fetchable without another transport hit
+    assertTrue(java.util.Arrays.equals(GENOME, mirror.fetchGenome(cid.toString())));
+    assertEquals(1, transport.calls.get(), "fetch of a just-published genome is cache-served");
+  }
+
+  @Test
+  public void publishRejectsWronglyNamedContent() {
+    FakeTransport transport = new FakeTransport();
+    transport.serve = GENOME;
+    transport.lieAboutCid = IpfsCid.of("<other/>".getBytes(StandardCharsets.UTF_8));
+    IpfsGenomeMirror mirror = new IpfsGenomeMirror(transport);
+    IOException e = assertThrows(IOException.class, () -> mirror.publish(GENOME));
+    assertTrue(e.getMessage().contains("named the published genome wrongly"), e.getMessage());
+    assertEquals(0, mirror.cachedCount(), "wrongly-named content must never be cached");
+  }
+
+  @Test
+  public void publishRejectsTamperedRoundTrip() {
+    FakeTransport transport = new FakeTransport();
+    transport.serve = "<flame name=\"evil\"/>".getBytes(StandardCharsets.UTF_8); // stored ≠ published
+    IpfsGenomeMirror mirror = new IpfsGenomeMirror(transport);
+    IOException e = assertThrows(IOException.class, () -> mirror.publish(GENOME));
+    assertTrue(e.getMessage().contains("round-trip verification failed"), e.getMessage());
+    assertEquals(0, mirror.cachedCount(), "tampered round-trips must never be cached");
+  }
+
+  @Test
+  public void publishRejectsNullAndEmptyGenome() {
+    FakeTransport transport = new FakeTransport();
+    IpfsGenomeMirror mirror = new IpfsGenomeMirror(transport);
+    assertThrows(IllegalArgumentException.class, () -> mirror.publish(null));
+    assertThrows(IllegalArgumentException.class, () -> mirror.publish(new byte[0]));
+    assertEquals(0, transport.puts.get(), "invalid input never hits the transport");
+  }
+
+  @Test
+  public void publishTransportFailureIsLoudNotCached() {
+    FakeTransport transport = new FakeTransport();
+    transport.putFailWith = new IOException("daemon write hiccup");
+    IpfsGenomeMirror mirror = new IpfsGenomeMirror(transport);
+    IOException e = assertThrows(IOException.class, () -> mirror.publish(GENOME));
+    assertTrue(e.getMessage().contains("hiccup"), e.getMessage());
+    assertEquals(0, mirror.cachedCount(), "failed publishes never pollute the cache");
+  }
+
+  @Test
+  public void publishRejectsNullTransportResult() {
+    FakeTransport transport = new FakeTransport();
+    transport.putReturnsNull = true;
+    IpfsGenomeMirror mirror = new IpfsGenomeMirror(transport);
+    IOException e = assertThrows(IOException.class, () -> mirror.publish(GENOME));
+    assertTrue(e.getMessage().contains("no CID"), e.getMessage());
   }
 }

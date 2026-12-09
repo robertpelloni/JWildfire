@@ -20,22 +20,23 @@ package org.jwildfire.electricsheep.ipfs;
 import java.io.IOException;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Read-only IPFS mirror of the Electric Sheep genome archive — phase 1 of the
- * IPFS migration (IDEAS.md: "start with a read-only IPFS mirror of the genome
- * archive before touching the render client"). Fetches genome XMLs by CID and
- * hands back verified bytes; the tracker/render protocol in
- * {@code DecentralizedClient} is deliberately untouched.
+ * IPFS mirror of the Electric Sheep genome archive — phase 1 added the
+ * read-only side (fetch genome XMLs by CID, verified bytes out), phase 2 the
+ * verified publish side used for genome/frame exchange. The tracker/render
+ * protocol in {@code DecentralizedClient} consumes this mirror opportunistically
+ * and falls back to its legacy inline path.
  *
  * <p><b>Content addressing is the trust model:</b> every fetched byte blob is
  * hashed and checked against the requested CID before it is returned or
- * cached. A poisoned mirror, a MITM'd daemon, or a corrupted cache cannot make
- * this class hand out a genome that does not match its name. Verification
- * failures surface as {@link IOException} ("content mismatch") — loud, never a
- * silently-wrong genome.</p>
+ * cached, and every published blob is checked against its locally-computed CID
+ * before AND after the transport hop. A poisoned mirror, a MITM'd daemon, or a
+ * corrupted cache cannot make this class hand out — or silently misname — a
+ * genome that does not match its name. Verification failures surface as
+ * {@link IOException} ("content mismatch") — loud, never a silently-wrong
+ * genome.</p>
  *
  * <p>The cache holds only verified content, keyed by CID string, so repeated
  * reads are transport-free. Transport failures are not cached: a daemon that
@@ -90,6 +91,59 @@ public final class IpfsGenomeMirror {
     }
     IpfsCid cid = IpfsCid.of(content);
     verifiedCache.put(cid.toString(), content.clone());
+  }
+
+  /**
+   * Publish a genome and verify its content address before AND after the
+   * transport hop — the write-side counterpart to {@link #fetchGenome}
+   * (phase 2: genome/frame exchange).
+   *
+   * <p>Verification is two-sided because publishing crosses trust boundaries
+   * in both directions:</p>
+   * <ol>
+   *   <li>the daemon's returned CID must equal the CID computed locally
+   *       ({@link IpfsCid#of}) — a daemon must not be able to name our
+   *       content wrongly;</li>
+   *   <li>a round-trip fetch of that CID must return byte-identical content —
+   *       a daemon must not be able to store something other than what was
+   *       published.</li>
+   * </ol>
+   * Only after both checks does the genome enter the verified cache, so the
+   * cache remains "verified content only" in both directions.
+   *
+   * @param genome the genome bytes to publish (non-empty)
+   * @return the content-address CID the genome was published under
+   * @throws IOException on transport failure, a wrongly-named CID, or a
+   *                     round-trip content mismatch
+   */
+  public IpfsCid publish(byte[] genome) throws IOException {
+    if (genome == null || genome.length == 0) {
+      throw new IllegalArgumentException("genome == null or empty");
+    }
+    IpfsCid expected = IpfsCid.of(genome);
+    IpfsCid returned = transport.put(genome);
+    if (returned == null) {
+      throw new IOException("transport returned no CID for the published genome");
+    }
+    // Compare canonical strings: the CID is the name; a daemon naming our
+    // content differently breaks the content-address contract outright.
+    if (!expected.toString().equals(returned.toString())) {
+      throw new IOException("IPFS daemon named the published genome wrongly: expected "
+          + expected + " but daemon returned " + returned);
+    }
+    byte[] roundTrip = transport.fetch(expected);
+    if (roundTrip == null || roundTrip.length != genome.length) {
+      throw new IOException("IPFS round-trip verification failed for " + expected
+          + ": stored bytes differ from what was published");
+    }
+    for (int i = 0; i < genome.length; i++) {
+      if (roundTrip[i] != genome[i]) {
+        throw new IOException("IPFS round-trip verification failed for " + expected
+            + ": stored bytes differ from what was published (first at byte " + i + ")");
+      }
+    }
+    verifiedCache.put(expected.toString(), genome.clone());
+    return expected;
   }
 
   /** The CID the given content would have (for archive manifests / listings). */

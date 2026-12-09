@@ -16,19 +16,45 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
+import org.jwildfire.electricsheep.ipfs.IpfsCid;
+import org.jwildfire.electricsheep.ipfs.IpfsGenomeMirror;
+import org.jwildfire.electricsheep.ipfs.IpfsTransport;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
  * DecentralizedClient against an in-process mock tracking server — headless,
- * no network beyond loopback. Verifies the poll/result protocol end to end.
+ * no network beyond loopback. Verifies the poll/result protocol end to end,
+ * plus the phase-2 IPFS paths (ipfs: payload resolution through the verified
+ * mirror, and CID-referenced frame submission) with an in-memory fake IPFS
+ * transport so no daemon is involved.
  */
 public class DecentralizedClientTest {
+
+  /** In-memory IPFS transport: put stores under the true CID, fetch serves it back. */
+  private static final class FakeIpfs implements IpfsTransport {
+    final Map<String, byte[]> store = new HashMap<>();
+
+    @Override
+    public byte[] fetch(IpfsCid cid) {
+      byte[] b = store.get(cid.toString());
+      return b == null ? null : b.clone();
+    }
+
+    @Override
+    public IpfsCid put(byte[] content) {
+      IpfsCid cid = IpfsCid.of(content);
+      store.put(cid.toString(), content.clone());
+      return cid;
+    }
+  }
 
   private ServerSocket serverSocket;
   private Thread serverThread;
@@ -60,6 +86,10 @@ public class DecentralizedClientTest {
           }
           else if (line.contains("\"poll\"")) {
             out.println(pollResponse.get());
+          }
+          else if (line.contains("\"result-cid\"")) {
+            // CID-referenced frame submissions get the same ack handshake
+            out.println(ackResponse.get());
           }
           else if (line.contains("\"result\"")) {
             out.println(ackResponse.get());
@@ -165,5 +195,85 @@ public class DecentralizedClientTest {
     assertThrows(IllegalArgumentException.class, () -> new DecentralizedClient("localhost", 70000));
     assertThrows(IllegalArgumentException.class, () -> new DecentralizedClient("localhost", 8080, -1));
     assertThrows(IllegalArgumentException.class, () -> new DecentralizedClient.RenderJob("x", 0, "p"));
+  }
+
+  // ------------------------------------------------------------------
+  // Phase 2: IPFS genome/frame exchange (verified mirror, legacy fallback)
+  // ------------------------------------------------------------------
+
+  private static final byte[] IPFS_GENOME = "<flame name=\"ipfs-sheep\"/>".getBytes(StandardCharsets.UTF_8);
+
+  @Test
+  public void testIpfsPayloadResolvesThroughVerifiedMirror() throws Exception {
+    FakeIpfs ipfs = new FakeIpfs();
+    ipfs.put(IPFS_GENOME);
+    String cid = IpfsCid.of(IPFS_GENOME).toString();
+    pollResponse.set("{\"type\":\"job\",\"jobId\":\"sheep-1\",\"frames\":300,\"payload\":\"ipfs:" + cid + "\"}");
+    try (DecentralizedClient client = new DecentralizedClient("127.0.0.1", port, 5000)
+        .withIpfsMirror(new IpfsGenomeMirror(ipfs))) {
+      DecentralizedClient.RenderJob job = client.pollJob().orElseThrow();
+      // Callers see plain genome XML regardless of the transport underneath.
+      assertEquals(new String(IPFS_GENOME, StandardCharsets.UTF_8), job.payload());
+    }
+  }
+
+  @Test
+  public void testIpfsPayloadWithoutMirrorFailsLoudly() {
+    String cid = IpfsCid.of(IPFS_GENOME).toString();
+    pollResponse.set("{\"type\":\"job\",\"jobId\":\"sheep-1\",\"frames\":300,\"payload\":\"ipfs:" + cid + "\"}");
+    try (DecentralizedClient client = new DecentralizedClient("127.0.0.1", port, 5000)) {
+      IOException e = assertThrows(IOException.class, client::pollJob);
+      assertTrue(e.getMessage().contains("no IPFS mirror"), e.getMessage());
+    }
+    catch (IOException e) {
+      throw new AssertionError("client close failed", e);
+    }
+  }
+
+  @Test
+  public void testIpfsPayloadWithTamperedMirrorGenomeIsRejected() {
+    FakeIpfs ipfs = new FakeIpfs();
+    String cid = IpfsCid.of(IPFS_GENOME).toString(); // job promises the good genome
+    // Poisoned mirror: answers that CID with different bytes. (Storing the
+    // evil genome under its own CID would be a plain "missing block" instead.)
+    ipfs.store.put(cid, "<flame name=\"evil\"/>".getBytes(StandardCharsets.UTF_8));
+    pollResponse.set("{\"type\":\"job\",\"jobId\":\"sheep-1\",\"frames\":300,\"payload\":\"ipfs:" + cid + "\"}");
+    try (DecentralizedClient client = new DecentralizedClient("127.0.0.1", port, 5000)
+        .withIpfsMirror(new IpfsGenomeMirror(ipfs))) {
+      IOException e = assertThrows(IOException.class, client::pollJob);
+      assertTrue(e.getMessage().contains("content mismatch"), e.getMessage());
+    }
+    catch (IOException e) {
+      throw new AssertionError("client close failed", e);
+    }
+  }
+
+  @Test
+  public void testSubmitFrameByCidPublishesAndAcks() throws Exception {
+    FakeIpfs ipfs = new FakeIpfs();
+    byte[] frame = new byte[] { 9, 8, 7, 6 };
+    try (DecentralizedClient client = new DecentralizedClient("127.0.0.1", port, 5000)
+        .withIpfsMirror(new IpfsGenomeMirror(ipfs))) {
+      DecentralizedClient.RenderJob job = client.pollJob().orElseThrow();
+      String cid = client.submitFrameByCid(job, 3, frame);
+      assertEquals(IpfsCid.of(frame).toString(), cid, "returned CID is the frame's content address");
+      assertArrayEquals(frame, ipfs.fetch(IpfsCid.parse(cid)), "frame is retrievable by its CID");
+    }
+    synchronized (receivedLines) {
+      String resultLine = receivedLines.get(1);
+      assertTrue(resultLine.contains("\"type\":\"result-cid\""), "wire: " + resultLine);
+      assertTrue(resultLine.contains("\"jobId\":\"sheep-1\""), "wire: " + resultLine);
+      assertTrue(resultLine.contains("\"frame\":3"), "wire: " + resultLine);
+      assertTrue(resultLine.contains(IpfsCid.of(frame).toString()), "wire carries the CID: " + resultLine);
+    }
+  }
+
+  @Test
+  public void testSubmitFrameByCidWithoutMirrorIsRejected() throws Exception {
+    try (DecentralizedClient client = new DecentralizedClient("127.0.0.1", port, 5000)) {
+      DecentralizedClient.RenderJob job = client.pollJob().orElseThrow();
+      assertThrows(IllegalStateException.class,
+          () -> client.submitFrameByCid(job, 0, new byte[] { 1 }));
+    }
   }
 }
