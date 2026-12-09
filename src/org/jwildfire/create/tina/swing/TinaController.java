@@ -2018,69 +2018,86 @@ public class TinaController implements FlameHolder, LayerHolder, ScriptRunnerEnv
     }
   }
 
-  private void paletteSliderChanged(
-      JSlider pSlider,
-      JWFNumberField pTextField,
-      String pProperty,
-      double pSliderScale) {
+  // ---- field-edit dispatch -------------------------------------------------
+  // The slider/textfield edit cluster is delegated to TinaFieldEdits (first
+  // staged slice of this class's decomposition: one guard/write/refresh shape
+  // written out nine times, plus the palette-"modified" reflection three
+  // times, now lives in one testable class). These wrappers keep the original
+  // signatures - including the two protected xform ones - so every generated
+  // call site in the editor stays untouched and behavior is identical.
+
+  private final TinaFieldEdits.ViewState fieldEditView = new TinaFieldEdits.ViewState() {
+    @Override
+    public Flame currentFlame() {
+      return TinaController.this.getCurrFlame();
+    }
+
+    @Override
+    public Layer currentLayer() {
+      return TinaController.this.getCurrLayer();
+    }
+
+    @Override
+    public XForm currentXForm() {
+      return TinaController.this.getCurrXForm();
+    }
+  };
+
+  private final TinaFieldEdits.Session fieldEditSession = new TinaFieldEdits.Session() {
+    @Override
+    public boolean tryEnter() {
+      if (noRefresh) {
+        return false;
+      }
+      noRefresh = true;
+      return true;
+    }
+
+    @Override
+    public void leave() {
+      noRefresh = false;
+    }
+
+    @Override
+    public void writeBySlider(Object pTarget, JSlider pSlider, JWFNumberField pTextField, String pProperty, double pSliderScale) {
+      frameControlsUtil.valueChangedBySlider(pTarget, pSlider, pTextField, pProperty, pSliderScale);
+    }
+
+    @Override
+    public void writeByTextField(Object pTarget, JSlider pSlider, JWFNumberField pTextField, String pProperty, double pSliderScale) {
+      frameControlsUtil.valueChangedByTextField(pTarget, pSlider, pTextField, pProperty, pSliderScale, 0.0);
+    }
+
+    @Override
+    public double rawProperty(Object pDefaultTarget, String pProperty) {
+      return getFrameControlsUtil().getRawPropertyValue(pDefaultTarget, pProperty);
+    }
+
+    @Override
+    public void paletteImgChanged() {
+      refreshPaletteImg();
+    }
+
+    @Override
+    public void flameImageChanged(boolean pMouseDown) {
+      refreshFlameImage(true, pMouseDown, 1, true, false);
+    }
+  };
+
+  private void paletteSliderChanged(JSlider pSlider, JWFNumberField pTextField, String pProperty, double pSliderScale) {
     paletteSliderChanged(pSlider, pTextField, pProperty, pSliderScale, false);
   }
 
-    private void paletteSliderChanged(JSlider pSlider, JWFNumberField pTextField, String pProperty, double pSliderScale, boolean pMouseDown) {
-    if (noRefresh || getCurrFlame() == null)
-      return;
-    noRefresh = true;
-    try {
-      frameControlsUtil.valueChangedBySlider(getCurrLayer().getPalette(), pSlider, pTextField, pProperty, pSliderScale);
-      try {
-        Class<?> cls = getCurrLayer().getPalette().getClass();
-        Field field = cls.getDeclaredField("modified");
-        field.setAccessible(true);
-        field.setBoolean(getCurrLayer().getPalette(), true);
-      }
-      catch (Throwable ex) {
-        ex.printStackTrace();
-      }
-      refreshPaletteImg();
-      refreshFlameImage(true, pMouseDown, 1, true, false);
-    }
-    finally {
-      noRefresh = false;
-    }
+  private void paletteSliderChanged(JSlider pSlider, JWFNumberField pTextField, String pProperty, double pSliderScale, boolean pMouseDown) {
+    TinaFieldEdits.paletteSliderChanged(fieldEditSession, fieldEditView, pSlider, pTextField, pProperty, pSliderScale, pMouseDown);
   }
 
   private void layerSliderChanged(JSlider pSlider, JWFNumberField pTextField, String pProperty, double pSliderScale) {
-    if (noRefresh || getCurrFlame() == null || getCurrLayer() == null)
-      return;
-    noRefresh = true;
-    try {
-      frameControlsUtil.valueChangedBySlider(getCurrLayer(), pSlider, pTextField, pProperty, pSliderScale);
-      refreshFlameImage(true, false, 1, true, false);
-    }
-    finally {
-      noRefresh = false;
-    }
+    TinaFieldEdits.layerSliderChanged(fieldEditSession, fieldEditView, pSlider, pTextField, pProperty, pSliderScale);
   }
 
   private void xFormSliderChanged(JSlider pSlider, JWFNumberField pTextField, String pProperty, double pSliderScale) {
-    if (noRefresh) {
-      return;
-    }
-    if (getCurrFlame() == null) {
-      return;
-    }
-    XForm xForm = getCurrXForm();
-    if (xForm == null) {
-      return;
-    }
-    noRefresh = true;
-    try {
-      frameControlsUtil.valueChangedBySlider(xForm, pSlider, pTextField, pProperty, pSliderScale);
-      refreshFlameImage(true, false, 1, true, false);
-    }
-    finally {
-      noRefresh = false;
-    }
+    TinaFieldEdits.xFormSliderChanged(fieldEditSession, fieldEditView, pSlider, pTextField, pProperty, pSliderScale);
   }
 
   private void paletteTextFieldChanged(JSlider pSlider, JWFNumberField pTextField, String pProperty, double pSliderScale) {
@@ -2088,114 +2105,27 @@ public class TinaController implements FlameHolder, LayerHolder, ScriptRunnerEnv
   }
 
   private void paletteTextFieldChanged(JSlider pSlider, JWFNumberField pTextField, String pProperty, double pSliderScale, boolean pMouseDown) {
-    if (noRefresh || getCurrFlame() == null)
-      return;
-    noRefresh = true;
-    try {
-      frameControlsUtil.valueChangedByTextField(getCurrLayer().getPalette(), pSlider, pTextField, pProperty, pSliderScale, 0.0);
-      try {
-        Class<?> cls = getCurrLayer().getPalette().getClass();
-        Field field = cls.getDeclaredField("modified");
-        field.setAccessible(true);
-        field.setBoolean(getCurrLayer().getPalette(), true);
-      }
-      catch (Throwable ex) {
-        ex.printStackTrace();
-      }
-      refreshPaletteImg();
-      refreshFlameImage(true, pMouseDown, 1, true, false);
-    }
-    finally {
-      noRefresh = false;
-    }
+    TinaFieldEdits.paletteTextFieldChanged(fieldEditSession, fieldEditView, pSlider, pTextField, pProperty, pSliderScale, pMouseDown);
   }
 
   private void paletteTextFieldReset(JSlider pSlider, JWFNumberField pTextField, String pProperty, double pSliderScale) {
-    if (noRefresh || getCurrFlame() == null)
-      return;
-    noRefresh = true;
-    try {
-      pTextField.setValue(getFrameControlsUtil().getRawPropertyValue(new Flame().getFirstLayer().getPalette(), pProperty));
-      frameControlsUtil.valueChangedByTextField(getCurrLayer().getPalette(), pSlider, pTextField, pProperty, pSliderScale, 0.0);
-      try {
-        Class<?> cls = getCurrLayer().getPalette().getClass();
-        Field field = cls.getDeclaredField("modified");
-        field.setAccessible(true);
-        field.setBoolean(getCurrLayer().getPalette(), true);
-      }
-      catch (Throwable ex) {
-        ex.printStackTrace();
-      }
-      refreshPaletteImg();
-      refreshFlameImage(true, false, 1, true, false);
-    }
-    finally {
-      noRefresh = false;
-    }
+    TinaFieldEdits.paletteTextFieldReset(fieldEditSession, fieldEditView, pSlider, pTextField, pProperty, pSliderScale);
   }
 
   private void layerTextFieldChanged(JSlider pSlider, JWFNumberField pTextField, String pProperty, double pSliderScale) {
-    if (noRefresh || getCurrFlame() == null || getCurrLayer() == null)
-      return;
-    noRefresh = true;
-    try {
-      frameControlsUtil.valueChangedByTextField(getCurrLayer(), pSlider, pTextField, pProperty, pSliderScale, 0.0);
-      refreshFlameImage(true, false, 1, true, false);
-    }
-    finally {
-      noRefresh = false;
-    }
+    TinaFieldEdits.layerTextFieldChanged(fieldEditSession, fieldEditView, pSlider, pTextField, pProperty, pSliderScale);
   }
 
   private void layerTextFieldReset(JSlider pSlider, JWFNumberField pTextField, String pProperty, double pSliderScale) {
-    if (noRefresh || getCurrFlame() == null || getCurrLayer() == null)
-      return;
-    noRefresh = true;
-    try {
-      pTextField.setValue(getFrameControlsUtil().getRawPropertyValue(new Flame().getFirstLayer(), pProperty));
-      frameControlsUtil.valueChangedByTextField(getCurrLayer(), pSlider, pTextField, pProperty, pSliderScale, 0.0);
-      refreshFlameImage(true, false, 1, true, false);
-    }
-    finally {
-      noRefresh = false;
-    }
+    TinaFieldEdits.layerTextFieldReset(fieldEditSession, fieldEditView, pSlider, pTextField, pProperty, pSliderScale);
   }
 
   protected void xFormTextFieldChanged(JSlider pSlider, JWFNumberField pTextField, String pProperty, double pSliderScale) {
-    if (noRefresh) {
-      return;
-    }
-    XForm xForm = getCurrXForm();
-    if (xForm == null) {
-      return;
-    }
-    noRefresh = true;
-    try {
-      frameControlsUtil.valueChangedByTextField(xForm, pSlider, pTextField, pProperty, pSliderScale, 0.0);
-      refreshFlameImage(true, false, 1, true, false);
-    }
-    finally {
-      noRefresh = false;
-    }
+    TinaFieldEdits.xFormTextFieldChanged(fieldEditSession, fieldEditView, pSlider, pTextField, pProperty, pSliderScale);
   }
 
   protected void xFormTextFieldReset(JSlider pSlider, JWFNumberField pTextField, String pProperty, double pSliderScale) {
-    if (noRefresh) {
-      return;
-    }
-    XForm xForm = getCurrXForm();
-    if (xForm == null) {
-      return;
-    }
-    noRefresh = true;
-    try {
-      pTextField.setValue(getFrameControlsUtil().getRawPropertyValue(new XForm(), pProperty));
-      frameControlsUtil.valueChangedByTextField(xForm, pSlider, pTextField, pProperty, pSliderScale, 0.0);
-      refreshFlameImage(true, false, 1, true, false);
-    }
-    finally {
-      noRefresh = false;
-    }
+    TinaFieldEdits.xFormTextFieldReset(fieldEditSession, fieldEditView, pSlider, pTextField, pProperty, pSliderScale);
   }
 
   public void loadFlameButton_actionPerformed(ActionEvent e) {
