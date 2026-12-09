@@ -1552,83 +1552,7 @@ public class TinaController implements FlameHolder, LayerHolder, ScriptRunnerEnv
       data.transformationsTable.setDefaultRenderer(Object.class, new DefaultTableCellRenderer());
     }
 
-    data.transformationsTable.setModel(new DefaultTableModel() {
-      private static final long serialVersionUID = 1L;
-
-      @Override
-      public int getRowCount() {
-        return getCurrLayer() != null ? getCurrLayer().getXForms().size() + getCurrLayer().getFinalXForms().size() + getCurrLayer().getBGXForms().size() : 0;
-      }
-
-      @Override
-      public int getColumnCount() {
-        return 3;
-      }
-
-      @Override
-      public String getColumnName(int columnIndex) {
-        switch (columnIndex) {
-          case COL_TRANSFORM:
-            return "Transf";
-          case COL_VARIATIONS:
-            return "Variations/Name";
-          case COL_WEIGHT:
-            return "Weight";
-        }
-        return null;
-      }
-
-
-      private boolean isValidRowIndexForWeight(int row) {
-        return (row < getCurrLayer().getXForms().size()) ||
-                (row >= getCurrLayer().getXForms().size() + getCurrLayer().getFinalXForms().size() && row < getCurrLayer().getXForms().size() + getCurrLayer().getFinalXForms().size() + getCurrLayer().getBGXForms().size());
-      }
-
-      @Override
-      public Object getValueAt(int rowIndex, int columnIndex) {
-        if (getCurrFlame() != null) {
-          XForm xForm = rowIndex < getCurrLayer().getXForms().size() ? getCurrLayer().getXForms().get(rowIndex) :
-                  rowIndex >= getCurrLayer().getXForms().size() && rowIndex < getCurrLayer().getXForms().size() + getCurrLayer().getFinalXForms().size() ?
-                          getCurrLayer().getFinalXForms().get(rowIndex - getCurrLayer().getXForms().size()) : getCurrLayer().getBGXForms().get(rowIndex - getCurrLayer().getXForms().size() - getCurrLayer().getFinalXForms().size());
-          if (xForm.getColorType() == ColorType.UNSET) {
-            xForm.setColorType(rowIndex < getCurrLayer().getXForms().size() ? ColorType.DIFFUSION : ColorType.NONE);
-          }
-          switch (columnIndex) {
-            case COL_TRANSFORM:
-              return rowIndex < getCurrLayer().getXForms().size() ? "Transf" + (rowIndex + 1) :
-                      rowIndex >= getCurrLayer().getXForms().size() && rowIndex < getCurrLayer().getXForms().size() + getCurrLayer().getFinalXForms().size() ?
-                      "Final" + (rowIndex - getCurrLayer().getXForms().size() + 1) : "Backgr" + (rowIndex - getCurrLayer().getXForms().size() - getCurrLayer().getFinalXForms().size() + 1);
-            case COL_VARIATIONS:
-              return getXFormCaption(xForm);
-            case COL_WEIGHT:
-              return isValidRowIndexForWeight(rowIndex) ? frameControlsUtil.getEvaluatedPropertyValue(xForm, "weight") : "";
-          }
-        }
-        return null;
-      }
-
-      @Override
-      public boolean isCellEditable(int row, int column) {
-        return column == COL_WEIGHT;
-      }
-
-      @Override
-      public void setValueAt(Object aValue, int row, int column) {
-        if (getCurrLayer() != null && column == COL_WEIGHT && isValidRowIndexForWeight(row)) {
-          XForm xForm = row < getCurrLayer().getXForms().size() ? getCurrLayer().getXForms().get(row) : getCurrLayer().getBGXForms().get(row - getCurrLayer().getXForms().size() - getCurrLayer().getFinalXForms().size());
-          String valStr = (String) aValue;
-          if (valStr == null || valStr.length() == 0) {
-            valStr = "0";
-          }
-          saveUndoPoint();
-          xForm.setWeight(Tools.stringToDouble(valStr));
-          refreshXFormUI(xForm);
-          refreshFlameImage(true, false, 1, true, false);
-        }
-        super.setValueAt(aValue, row, column);
-      }
-
-    });
+    data.transformationsTable.setModel(TinaTableModels.transformationsTable(fieldTableHooks));
     data.transformationsTable.getTableHeader().setFont(data.transformationsTable.getFont());
     data.transformationsTable.getColumnModel().getColumn(COL_TRANSFORM).setWidth(20);
     data.transformationsTable.getColumnModel().getColumn(COL_VARIATIONS).setPreferredWidth(120);
@@ -1645,106 +1569,7 @@ public class TinaController implements FlameHolder, LayerHolder, ScriptRunnerEnv
     final int COL_VISIBLE = 2;
     final int COL_DENSITY = 3;
     final int COL_WEIGHT = 4;
-    data.layersTable.setModel(new DefaultTableModel() {
-      private static final long serialVersionUID = 1L;
-
-      @Override
-      public int getRowCount() {
-        return getCurrFlame() != null ? getCurrFlame().getLayers().size() : 0;
-      }
-
-      @Override
-      public int getColumnCount() {
-        return 5;
-      }
-
-      @Override
-      public String getColumnName(int columnIndex) {
-        switch (columnIndex) {
-          case COL_LAYER:
-            return "Layer";
-          case COL_CAPTION:
-            return "Caption";
-          case COL_VISIBLE:
-            return "Visible";
-          case COL_DENSITY:
-            return "Density";
-          case COL_WEIGHT:
-            return "Weight";
-        }
-        return null;
-      }
-
-      @Override
-      public Object getValueAt(int rowIndex, int columnIndex) {
-        if (getCurrFlame() != null) {
-          Layer layer = getCurrFlame().getLayers().get(rowIndex);
-          switch (columnIndex) {
-            case COL_LAYER:
-              return "Layer" + String.valueOf(rowIndex + 1);
-            case COL_CAPTION:
-              if (layer != null) {
-                return layer.getName();
-              }
-            case COL_VISIBLE:
-              if (layer != null) {
-                return layer.isVisible() ? "1" : "0";
-              }
-            case COL_DENSITY:
-              if (layer != null) {
-                return Tools.doubleToString(layer.getDensity());
-              }
-            case COL_WEIGHT:
-              if (layer != null) {
-                return Tools.doubleToString(layer.getWeight());
-              }
-          }
-        }
-        return null;
-      }
-
-      @Override
-      public boolean isCellEditable(int row, int column) {
-        return column == COL_CAPTION || column == COL_VISIBLE || column == COL_DENSITY || column == COL_WEIGHT;
-      }
-
-      @Override
-      public void setValueAt(Object aValue, int row, int column) {
-        Layer layer = getCurrLayer();
-        if (layer != null) {
-          switch (column) {
-            case COL_CAPTION:
-              saveUndoPoint();
-              layer.setName((String) aValue);
-              break;
-            case COL_VISIBLE:
-              saveUndoPoint();
-              layer.setVisible("1".equals(aValue));
-              data.layerVisibleBtn.setSelected(layer.isVisible());
-              refreshFlameImage(true, false, 1, true, false);
-              break;
-            case COL_DENSITY:
-              saveUndoPoint();
-              layer.setDensity(Tools.limitValue(Tools.stringToDouble((String) aValue), 0.0, 1.0));
-              frameControlsUtil.updateControl(layer, null, data.layerDensityREd, "density", 1.0);
-              //data.layerDensityREd.setValue(layer.getDensity());
-              break;
-            case COL_WEIGHT:
-              saveUndoPoint();
-              layer.setWeight(Tools.stringToDouble((String) aValue));
-              //data.layerWeightEd.setValue(layer.getWeight());
-              frameControlsUtil.updateControl(layer, null, data.layerWeightEd, "weight", 1.0);
-              // refreshed automatically:
-              // refreshFlameImage(false);
-              break;
-            default: // nothing to do
-              break;
-          }
-        }
-        super.setValueAt(aValue, row, column);
-      }
-
-    });
+    data.layersTable.setModel(TinaTableModels.layersTable(fieldTableHooks));
     data.layersTable.getTableHeader().setFont(data.layersTable.getFont());
     data.layersTable.getColumnModel().getColumn(COL_LAYER).setPreferredWidth(120);
   }
@@ -1786,88 +1611,7 @@ public class TinaController implements FlameHolder, LayerHolder, ScriptRunnerEnv
 
     data.createPaletteColorsTable.setDefaultRenderer(Object.class, new PaletteTableCustomRenderer());
 
-    data.createPaletteColorsTable.setModel(new DefaultTableModel() {
-      private static final long serialVersionUID = 1L;
-
-      @Override
-      public int getRowCount() {
-        return Integer.parseInt(data.paletteRandomPointsREd.getText());
-      }
-
-      @Override
-      public int getColumnCount() {
-        return 4;
-      }
-
-      @Override
-      public String getColumnName(int columnIndex) {
-        switch (columnIndex) {
-          case COL_COLOR:
-            return "Color";
-          case COL_RED:
-            return "Red";
-          case COL_GREEN:
-            return "Green";
-          case COL_BLUE:
-            return "Blue";
-        }
-        return null;
-      }
-
-      @Override
-      public Object getValueAt(int rowIndex, int columnIndex) {
-        if (data.paletteKeyFrames != null && data.paletteKeyFrames.size() > rowIndex) {
-          switch (columnIndex) {
-            case COL_COLOR:
-              return String.valueOf(rowIndex + 1);
-            case COL_RED:
-              return String.valueOf(data.paletteKeyFrames.get(rowIndex).getRed());
-            case COL_GREEN:
-              return String.valueOf(data.paletteKeyFrames.get(rowIndex).getGreen());
-            case COL_BLUE:
-              return String.valueOf(data.paletteKeyFrames.get(rowIndex).getBlue());
-          }
-        }
-        return null;
-      }
-
-      @Override
-      public boolean isCellEditable(int row, int column) {
-        return column == COL_RED || column == COL_GREEN || column == COL_BLUE;
-      }
-
-      @Override
-      public void setValueAt(Object aValue, int row, int column) {
-        if (getCurrFlame() != null && data.paletteKeyFrames != null && data.paletteKeyFrames.size() > row) {
-          String valStr = (String) aValue;
-          if (valStr == null || valStr.length() == 0) {
-            valStr = "0";
-          }
-          switch (column) {
-            case COL_RED:
-              data.paletteKeyFrames.get(row).setRed(Tools.limitColor(Tools.stringToInt(valStr)));
-              break;
-            case COL_GREEN:
-              data.paletteKeyFrames.get(row).setGreen(Tools.limitColor(Tools.stringToInt(valStr)));
-              break;
-            case COL_BLUE:
-              data.paletteKeyFrames.get(row).setBlue(Tools.limitColor(Tools.stringToInt(valStr)));
-              break;
-            default: // nothing to do
-              break;
-          }
-          refreshPaletteColorsTable();
-          RGBPalette palette = RandomGradientGenerator.generatePalette(data.paletteKeyFrames, data.paletteFadeColorsCBx.isSelected(), data.paletteUniformWidthCBx.isSelected());
-          saveUndoPoint();
-          getCurrLayer().setPalette(palette);
-          setLastGradient(palette);
-          refreshPaletteUI(palette);
-          refreshFlameImage(true, false, 1, true, false);
-        }
-        super.setValueAt(aValue, row, column);
-      }
-
-    });
+    data.createPaletteColorsTable.setModel(TinaTableModels.paletteColorsTable(fieldTableHooks));
     data.createPaletteColorsTable.getTableHeader().setFont(data.transformationsTable.getFont());
     data.createPaletteColorsTable.getColumnModel().getColumn(COL_COLOR).setWidth(20);
     data.createPaletteColorsTable.getColumnModel().getColumn(COL_RED).setPreferredWidth(60);
@@ -1885,90 +1629,7 @@ public class TinaController implements FlameHolder, LayerHolder, ScriptRunnerEnv
     final int COL_FROM = 2;
     final int COL_TO = 3;
 
-    data.relWeightsTable.setModel(new DefaultTableModel() {
-      private static final long serialVersionUID = 1L;
-
-      @Override
-      public int getRowCount() {
-        XForm xForm = getCurrXForm();
-        return xForm != null && (getCurrLayer().getFinalXForms().indexOf(xForm) < 0) && (getCurrLayer().getBGXForms().indexOf(xForm) < 0) ? getCurrLayer().getXForms().size() : 0;
-      }
-
-      @Override
-      public int getColumnCount() {
-        return 4;
-      }
-
-      @Override
-      public String getColumnName(int columnIndex) {
-        switch (columnIndex) {
-          case COL_TRANSFORM:
-            return isXaosViewAsTo() ? "A to B" : "B from A";
-          case COL_WEIGHT:
-            return "Weight";
-          case COL_FROM:
-            return "From";
-          case COL_TO:
-            return "To";
-        }
-        return null;
-      }
-
-      @Override
-      public Object getValueAt(int rowIndex, int columnIndex) {
-        int transformIndex = data.transformationsTable.getSelectedRow();
-        Layer layer = getCurrLayer();
-        if (layer != null && transformIndex >= 0 && transformIndex < layer.getXForms().size()) {
-          if (isXaosViewAsTo()) {
-            switch (columnIndex) {
-              case COL_TRANSFORM:
-                return String.valueOf(transformIndex + 1) + " to " + String.valueOf(rowIndex + 1);
-              case COL_WEIGHT:
-                return Tools.doubleToString(layer.getXForms().get(transformIndex).getModifiedWeights()[rowIndex]);
-              case COL_FROM:
-                return getXFormCaption(layer.getXForms().get(transformIndex));
-              case COL_TO:
-                return getXFormCaption(layer.getXForms().get(rowIndex));
-            }
-          }
-          else {
-            switch (columnIndex) {
-              case COL_TRANSFORM:
-                return String.valueOf(transformIndex + 1) + " from " + String.valueOf(rowIndex + 1);
-              case COL_WEIGHT:
-                return Tools.doubleToString(layer.getXForms().get(rowIndex).getModifiedWeights()[transformIndex]);
-              case COL_FROM:
-                return getXFormCaption(layer.getXForms().get(rowIndex));
-              case COL_TO:
-                return getXFormCaption(layer.getXForms().get(transformIndex));
-            }
-          }
-        }
-        return null;
-      }
-
-      @Override
-      public boolean isCellEditable(int row, int column) {
-        return column == COL_WEIGHT;
-      }
-
-      @Override
-      public void setValueAt(Object aValue, int row, int column) {
-        XForm xForm = getCurrXForm();
-        if (getCurrFlame() != null && column == COL_WEIGHT && xForm != null) {
-          String valStr = (String) aValue;
-          if (valStr == null || valStr.length() == 0) {
-            valStr = "0";
-          }
-          saveUndoPoint();
-          xForm.getModifiedWeights()[row] = Tools.stringToDouble(valStr);
-          relWeightsTableClicked();
-          refreshFlameImage(true, false, 1, true, false);
-        }
-        super.setValueAt(aValue, row, column);
-      }
-
-    });
+    data.relWeightsTable.setModel(TinaTableModels.relWeightsTable(fieldTableHooks));
     data.relWeightsTable.getTableHeader().setFont(data.relWeightsTable.getFont());
     data.relWeightsTable.getColumnModel().getColumn(COL_TRANSFORM).setWidth(20);
     data.relWeightsTable.getColumnModel().getColumn(COL_WEIGHT).setWidth(16);
@@ -2081,6 +1742,126 @@ public class TinaController implements FlameHolder, LayerHolder, ScriptRunnerEnv
     @Override
     public void flameImageChanged(boolean pMouseDown) {
       refreshFlameImage(true, pMouseDown, 1, true, false);
+    }
+  };
+
+  // Table models: the four editor tables (transformations, layers, palette
+  // colors, relative weights) are built by TinaTableModels over these hooks
+  // (decomposition slice 2). The row/column logic - including the plain/final/
+  // background index arithmetic - is theirs; the controller only supplies
+  // state and refresh callbacks here.
+
+  private final TinaTableModels.Hooks fieldTableHooks = new TinaTableModels.Hooks() {
+    @Override
+    public Flame currentFlame() {
+      return TinaController.this.getCurrFlame();
+    }
+
+    @Override
+    public Layer currentLayer() {
+      return TinaController.this.getCurrLayer();
+    }
+
+    @Override
+    public XForm currentXForm() {
+      return TinaController.this.getCurrXForm();
+    }
+
+    @Override
+    public double evaluatedWeight(XForm pXForm) {
+      return frameControlsUtil.getEvaluatedPropertyValue(pXForm, "weight");
+    }
+
+    @Override
+    public Object xFormCaption(XForm pXForm) {
+      return getXFormCaption(pXForm);
+    }
+
+    @Override
+    public void saveUndoPoint() {
+      TinaController.this.saveUndoPoint();
+    }
+
+    @Override
+    public void refreshXFormUI(XForm pXForm) {
+      TinaController.this.refreshXFormUI(pXForm);
+    }
+
+    @Override
+    public void refreshFlameImage() {
+      // qualified: the no-arg hook method would otherwise shadow the
+      // controller's 5-arg refreshFlameImage inside this anonymous class
+      TinaController.this.refreshFlameImage(true, false, 1, true, false);
+    }
+
+    @Override
+    public void setLayerVisibleButton(boolean pSelected) {
+      data.layerVisibleBtn.setSelected(pSelected);
+    }
+
+    @Override
+    public void updateLayerDensityControl(Layer pLayer) {
+      frameControlsUtil.updateControl(pLayer, null, data.layerDensityREd, "density", 1.0);
+    }
+
+    @Override
+    public void updateLayerWeightControl(Layer pLayer) {
+      frameControlsUtil.updateControl(pLayer, null, data.layerWeightEd, "weight", 1.0);
+    }
+
+    @Override
+    public List<RGBColor> paletteKeyFrames() {
+      return data.paletteKeyFrames;
+    }
+
+    @Override
+    public int paletteRowCount() {
+      return Integer.parseInt(data.paletteRandomPointsREd.getText());
+    }
+
+    @Override
+    public boolean paletteFadeSelected() {
+      return data.paletteFadeColorsCBx.isSelected();
+    }
+
+    @Override
+    public boolean paletteUniformWidthSelected() {
+      return data.paletteUniformWidthCBx.isSelected();
+    }
+
+    @Override
+    public void setLastGradient(RGBPalette pPalette) {
+      TinaController.this.setLastGradient(pPalette);
+    }
+
+    @Override
+    public void refreshPaletteUI(RGBPalette pPalette) {
+      TinaController.this.refreshPaletteUI(pPalette);
+    }
+
+    @Override
+    public void rebuildPaletteColorsTable() {
+      TinaController.this.refreshPaletteColorsTable();
+    }
+
+    @Override
+    public void setLayerPalette(Layer pLayer, RGBPalette pPalette) {
+      pLayer.setPalette(pPalette);
+    }
+
+    @Override
+    public int selectedTransformationRow() {
+      return data.transformationsTable.getSelectedRow();
+    }
+
+    @Override
+    public boolean xaosViewAsTo() {
+      return isXaosViewAsTo();
+    }
+
+    @Override
+    public void relWeightsTableClicked() {
+      TinaController.this.relWeightsTableClicked();
     }
   };
 
