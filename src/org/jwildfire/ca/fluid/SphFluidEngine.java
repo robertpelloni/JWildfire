@@ -30,6 +30,12 @@ import java.util.Random;
  * through each other, 1 = strongly blended). Mass stays m = 1 for both
  * phases; the weight difference lives in the per-phase rest density, which
  * is what actually drives buoyant separation (oil-water style layering).
+ *
+ * **GPU acceleration (v1.0.100):** opt-in OpenCL offload of the force pipeline
+ * via {@link SphGpu} (the ParticleLifeGpu contract: crash-isolated probe,
+ * never throws, CPU path authoritative). The spatial hash + CSR neighbor
+ * lists are still built on the CPU each step — deliberately, so the GPU sums
+ * neighbors in the exact order the CPU does (see {@link SphGpu}'s javadoc).
  */
 public class SphFluidEngine {
 
@@ -71,6 +77,12 @@ public class SphFluidEngine {
   private int[] cellHead;
   private int[] nextIdx;
 
+  // Opt-in GPU acceleration (the ParticleLifeEngine contract): the seam is
+  // only open when the crash-isolated probe proved OpenCL works, any failure
+  // falls back to the CPU path, and nothing here ever throws.
+  private SphGpu gpu;
+  private boolean gpuWanted;
+
   public void init(int width, int height, int numParticles) {
     // Even phase split by default: the two-phase look is the point now.
     init(width, height, numParticles, 0.5f);
@@ -78,6 +90,8 @@ public class SphFluidEngine {
 
   /** phase1Fraction: fraction of particles tagged phase 1 (0 = single-phase). */
   public void init(int width, int height, int numParticles, float phase1Fraction) {
+    // A re-init resizes the world: drop any open GPU seam (gpuWanted survives).
+    disableGpu();
     this.width = width;
     this.height = height;
     this.particles = new ArrayList<>(numParticles);
@@ -116,6 +130,13 @@ public class SphFluidEngine {
   }
 
   public void step() {
+    // Opt-in GPU path: the three kernels mirror the loops below exactly
+    // (neighbors summed in this class's own CSR order). Returns false on any
+    // problem and the CPU path runs unchanged.
+    if (tryGpuStep()) {
+      return;
+    }
+
     buildHash();
     int n = particles.size();
 
@@ -194,6 +215,158 @@ public class SphFluidEngine {
       if (p.y < 0) { p.y = 0; p.vy = -p.vy * 0.4f; }
       if (p.y >= height) { p.y = height - 0.01f; p.vy = -p.vy * 0.4f; }
     }
+  }
+
+  // ------------------------------------------------------- GPU acceleration
+
+  /**
+   * Opt-in GPU acceleration for the density/force/integrate pipeline. Never
+   * throws: availability is probed in a crash-isolated child JVM (a broken
+   * OpenCL driver can hard-crash a JVM in ways no catch clause can contain),
+   * and any open/run failure simply leaves the engine on its CPU path.
+   * Callers should check {@link #isGpuAccelerationActive()} for the real
+   * state rather than assuming the request was granted.
+   */
+  public synchronized void setGpuAcceleration(boolean enable) {
+    if (enable) {
+      gpuWanted = true;
+      if (!particles.isEmpty() && gpu == null) {
+        tryOpenGpu();
+      }
+    } else {
+      gpuWanted = false;
+      disableGpu();
+    }
+  }
+
+  /** True when the GPU seam is open (or a granted request awaiting init). */
+  public boolean isGpuAccelerationActive() {
+    return gpu != null || (gpuWanted && SphGpu.isAvailable());
+  }
+
+  private synchronized void tryOpenGpu() {
+    if (gpu != null || !gpuWanted || particles.isEmpty()) {
+      return;
+    }
+    if (SphGpu.isAvailable()) {
+      try {
+        int n = particles.size();
+        // Headroom on the neighbor capacity: lists fluctuate step to step and
+        // a reopen-on-grow keeps steady state from thrashing.
+        gpu = SphGpu.open(n, n * 64);
+      } catch (Throwable t) {
+        gpu = null;
+        gpuWanted = false;
+      }
+    } else {
+      gpuWanted = false;
+    }
+  }
+
+  private synchronized void disableGpu() {
+    SphGpu g = gpu;
+    gpu = null;
+    if (g != null) {
+      try {
+        g.close();
+      } catch (Throwable ignored) {
+        // Best-effort release: the seam reference is already dropped.
+      }
+    }
+  }
+
+  /**
+   * One GPU step: CPU builds the hash + CSR neighbor lists (the parity /
+   * determinism contract), then density -> force -> integrate run on the GPU
+   * and the state round-trips back into the live particles. Returns false
+   * whenever the GPU path cannot run, releasing the seam and letting the
+   * caller fall through to the CPU loops.
+   */
+  private synchronized boolean tryGpuStep() {
+    if (!gpuWanted) {
+      return false;
+    }
+    int n = particles.size();
+    if (n == 0) {
+      return false;
+    }
+    if (gpu == null) {
+      tryOpenGpu();
+      if (gpu == null) {
+        return false;
+      }
+    }
+    try {
+      buildHash();
+      int[] nbStart = new int[n + 1];
+      int[] nbIdx = buildNeighborCsr(nbStart);
+      float[] px = new float[n], py = new float[n];
+      float[] vx = new float[n], vy = new float[n];
+      int[] phase = new int[n];
+      for (int i = 0; i < n; i++) {
+        FluidParticle p = particles.get(i);
+        px[i] = p.x;
+        py[i] = p.y;
+        vx[i] = p.vx;
+        vy[i] = p.vy;
+        phase[i] = p.phase;
+      }
+      gpu.setBounds(width, height);
+      gpu.upload(px, py, vx, vy, phase, nbStart, nbIdx);
+      gpu.step(h, mixing, gravity, 0.4f,
+          stiffness[0], stiffness[1], restDensity[0], restDensity[1],
+          viscosity[0], viscosity[1]);
+      float[] density = new float[n];
+      float[] pressure = new float[n];
+      gpu.download(px, py, vx, vy, density, pressure);
+      for (int i = 0; i < n; i++) {
+        FluidParticle p = particles.get(i);
+        p.x = px[i];
+        p.y = py[i];
+        p.vx = vx[i];
+        p.vy = vy[i];
+        p.density = density[i];
+        p.pressure = pressure[i];
+      }
+      return true;
+    } catch (Throwable t) {
+      disableGpu();
+      gpuWanted = false;
+      return false;
+    }
+  }
+
+  /**
+   * CSR flattening of {@link #neighbors} in the SAME iteration order (3x3
+   * cells dy/dx, linked-list order within each cell) so GPU sums match CPU
+   * sums term for term. Self is included (the density pass counts it).
+   */
+  private int[] buildNeighborCsr(int[] nbStart) {
+    int n = particles.size();
+    List<Integer> all = new ArrayList<>();
+    for (int i = 0; i < n; i++) {
+      nbStart[i] = all.size();
+      FluidParticle pi = particles.get(i);
+      int cx = clamp((int) (pi.x / h), 0, gw - 1);
+      int cy = clamp((int) (pi.y / h), 0, gh - 1);
+      for (int dy = -1; dy <= 1; dy++) {
+        for (int dx = -1; dx <= 1; dx++) {
+          int nx = cx + dx, ny = cy + dy;
+          if (nx < 0 || ny < 0 || nx >= gw || ny >= gh) {
+            continue;
+          }
+          for (int k = cellHead[ny * gw + nx]; k != -1; k = nextIdx[k]) {
+            all.add(k);
+          }
+        }
+      }
+    }
+    nbStart[n] = all.size();
+    int[] out = new int[all.size()];
+    for (int k = 0; k < out.length; k++) {
+      out[k] = all.get(k);
+    }
+    return out;
   }
 
   /** Particle indices in pi's own + 8 neighbor hash cells. */

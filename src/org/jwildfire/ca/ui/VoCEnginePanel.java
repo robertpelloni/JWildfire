@@ -14,6 +14,8 @@ import org.jwildfire.ca.fluid.LatticeBoltzmannEngine;
 import org.jwildfire.ca.fluid.LatticeBoltzmann3DEngine;
 import org.jwildfire.ca.fluid.LatticeBoltzmann3DGpu;
 import org.jwildfire.ca.fluid.LatticeBoltzmannGpu;
+import org.jwildfire.ca.fluid.SphFluidEngine;
+import org.jwildfire.ca.fluid.SphGpu;
 import org.jwildfire.ca.ui.VoCEngineAdapters.AttractorAdapter;
 import org.jwildfire.ca.ui.VoCEngineAdapters.BoidsAdapter;
 import org.jwildfire.ca.ui.VoCEngineAdapters.FluidAdapter;
@@ -262,11 +264,12 @@ public class VoCEnginePanel extends JPanel {
       }
     });
     controls.add(audioBtn);
-    gpuBtn.setToolTipText("Offload the heavy per-step compute to the GPU via OpenCL (Particle Life pairwise forces or Lattice Boltzmann stream+collide in 2D and 3D D3Q19, opt-in). Availability is probed in an isolated process - without working OpenCL it stays off and the CPU path runs unchanged. Resets when you switch engines.");
+    gpuBtn.setToolTipText("Offload the heavy per-step compute to the GPU via OpenCL (Particle Life pairwise forces, Lattice Boltzmann stream+collide (2D and 3D D3Q19), or SPH density/force/integrate, opt-in). Availability is probed in an isolated process - without working OpenCL it stays off and the CPU path runs unchanged. Resets when you switch engines.");
     gpuBtn.addActionListener(e -> {
       Object backend = current == null ? null : current.adapter.backend();
       if (!(backend instanceof ParticleLifeEngine) && !(backend instanceof LatticeBoltzmannEngine)
-          && !(backend instanceof LatticeBoltzmann3DEngine)) {
+          && !(backend instanceof LatticeBoltzmann3DEngine)
+          && !(backend instanceof SphFluidEngine)) {
         gpuBtn.setSelected(false);
         return;
       }
@@ -957,6 +960,17 @@ public class VoCEnginePanel extends JPanel {
       }
       return "GPU acceleration unavailable. " + LatticeBoltzmann3DGpu.availabilityMessage();
     }
+    if (backend instanceof SphFluidEngine) {
+      // SPH seam: same contract - the crash-isolated probe decides, denial is
+      // reported honestly and the CPU path runs on.
+      SphFluidEngine engine = (SphFluidEngine) backend;
+      engine.setGpuAcceleration(true);
+      if (engine.isGpuAccelerationActive()) {
+        gpuEngine = engine;
+        return null;
+      }
+      return "GPU acceleration unavailable. " + SphGpu.availabilityMessage();
+    }
     LatticeBoltzmannEngine engine = (LatticeBoltzmannEngine) backend;
     engine.setGpuAcceleration(true);
     if (engine.isGpuAccelerationActive()) {
@@ -975,6 +989,9 @@ public class VoCEnginePanel extends JPanel {
     }
     else if (engine instanceof LatticeBoltzmann3DEngine) {
       ((LatticeBoltzmann3DEngine) engine).setGpuAcceleration(false);
+    }
+    else if (engine instanceof SphFluidEngine) {
+      ((SphFluidEngine) engine).setGpuAcceleration(false);
     }
     else if (engine instanceof LatticeBoltzmannEngine) {
       ((LatticeBoltzmannEngine) engine).setGpuAcceleration(false);
