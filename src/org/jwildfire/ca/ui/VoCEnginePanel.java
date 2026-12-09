@@ -10,6 +10,8 @@ import org.jwildfire.ca.abm.ParticleLifeGpu;
 import org.jwildfire.ca.abm.PhysarumEngine;
 import org.jwildfire.ca.export.ObjGeometry;
 import org.jwildfire.ca.export.VoCObjExporter;
+import org.jwildfire.ca.fluid.LatticeBoltzmannEngine;
+import org.jwildfire.ca.fluid.LatticeBoltzmannGpu;
 import org.jwildfire.ca.ui.VoCEngineAdapters.AttractorAdapter;
 import org.jwildfire.ca.ui.VoCEngineAdapters.BoidsAdapter;
 import org.jwildfire.ca.ui.VoCEngineAdapters.FluidAdapter;
@@ -129,7 +131,7 @@ public class VoCEnginePanel extends JPanel {
   private final JToggleButton audioBtn = new JToggleButton("Audio-reactive");
   private final JToggleButton gpuBtn = new JToggleButton("GPU accel");
   /** Engine currently holding the GPU seam open (null = CPU path). */
-  private ParticleLifeEngine gpuEngine;
+  private Object gpuEngine;
   private AudioReactiveBinding audioBinding;
   private AudioCaptureSpectrumSource audioSource;
 
@@ -258,28 +260,24 @@ public class VoCEnginePanel extends JPanel {
       }
     });
     controls.add(audioBtn);
-    gpuBtn.setToolTipText("Offload the Particle Life pairwise force step to the GPU via OpenCL (2D only, opt-in). Availability is probed in an isolated process - without working OpenCL it stays off and the CPU path runs unchanged. Resets when you switch engines.");
+    gpuBtn.setToolTipText("Offload the heavy per-step compute to the GPU via OpenCL (Particle Life pairwise forces or Lattice Boltzmann stream+collide, 2D only, opt-in). Availability is probed in an isolated process - without working OpenCL it stays off and the CPU path runs unchanged. Resets when you switch engines.");
     gpuBtn.addActionListener(e -> {
-      if (current == null || !(current.adapter.backend() instanceof ParticleLifeEngine)) {
+      Object backend = current == null ? null : current.adapter.backend();
+      if (!(backend instanceof ParticleLifeEngine) && !(backend instanceof LatticeBoltzmannEngine)) {
         gpuBtn.setSelected(false);
         return;
       }
-      ParticleLifeEngine engine = (ParticleLifeEngine) current.adapter.backend();
       if (gpuBtn.isSelected()) {
-        engine.setGpuAcceleration(true);
-        if (engine.isGpuAccelerationActive()) {
-          gpuEngine = engine;
-        } else {
+        String failure = enableGpu(backend);
+        if (failure != null) {
           // Request was not granted: flip back and explain, same contract
           // as the audio-reactive toggle on capture failure.
           gpuBtn.setSelected(false);
-          JOptionPane.showMessageDialog(this,
-              "GPU acceleration unavailable. " + ParticleLifeGpu.availabilityMessage(),
+          JOptionPane.showMessageDialog(this, failure,
               "GPU accel", JOptionPane.WARNING_MESSAGE);
         }
       } else {
-        engine.setGpuAcceleration(false);
-        gpuEngine = null;
+        releaseGpu();
       }
     });
     controls.add(gpuBtn);
@@ -894,6 +892,42 @@ public class VoCEnginePanel extends JPanel {
     return entry.params.get(index).value;
   }
 
+  /**
+   * Requests the GPU seam for a supported backend. Returns null on success or
+   * a user-facing message when the request was not granted (probe said no, or
+   * the seam refused to open) - mirroring the audio-reactive failure contract.
+   */
+  private String enableGpu(Object backend) {
+    if (backend instanceof ParticleLifeEngine) {
+      ParticleLifeEngine engine = (ParticleLifeEngine) backend;
+      engine.setGpuAcceleration(true);
+      if (engine.isGpuAccelerationActive()) {
+        gpuEngine = engine;
+        return null;
+      }
+      return "GPU acceleration unavailable. " + ParticleLifeGpu.availabilityMessage();
+    }
+    LatticeBoltzmannEngine engine = (LatticeBoltzmannEngine) backend;
+    engine.setGpuAcceleration(true);
+    if (engine.isGpuAccelerationActive()) {
+      gpuEngine = engine;
+      return null;
+    }
+    return "GPU acceleration unavailable. " + LatticeBoltzmannGpu.availabilityMessage();
+  }
+
+  /** Releases whichever engine holds the GPU seam (idempotent, never throws). */
+  private void releaseGpu() {
+    Object engine = gpuEngine;
+    gpuEngine = null;
+    if (engine instanceof ParticleLifeEngine) {
+      ((ParticleLifeEngine) engine).setGpuAcceleration(false);
+    }
+    else if (engine instanceof LatticeBoltzmannEngine) {
+      ((LatticeBoltzmannEngine) engine).setGpuAcceleration(false);
+    }
+  }
+
   private AudioReactiveBinding buildAudioBinding(EngineEntry entry) {
     int n = entry.params.size();
     int[] base = new int[n];
@@ -937,14 +971,12 @@ public class VoCEnginePanel extends JPanel {
       audioBinding = buildAudioBinding(entry);
     }
     audioBtn.setEnabled(!entry.params.isEmpty());
-    // GPU acceleration is Particle Life (2D) only, and it resets on every
-    // engine switch so the button can never disagree with the engine state.
-    if (gpuEngine != null) {
-      gpuEngine.setGpuAcceleration(false);
-      gpuEngine = null;
-    }
+    // GPU acceleration is Particle Life (2D) and Lattice Boltzmann (2D) only,
+    // and it resets on every engine switch so the button can never disagree
+    // with the engine state.
+    releaseGpu();
     gpuBtn.setSelected(false);
-    gpuBtn.setEnabled(be instanceof ParticleLifeEngine);
+    gpuBtn.setEnabled(be instanceof ParticleLifeEngine || be instanceof LatticeBoltzmannEngine);
 
     descriptionLbl.setText("<html><b>" + entry.label + "</b><br>" + entry.description + "</html>");
     descriptionLbl.setToolTipText(entry.description);

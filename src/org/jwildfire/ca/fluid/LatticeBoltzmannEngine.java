@@ -23,8 +23,19 @@ public class LatticeBoltzmannEngine implements FluidEngine {
     private float omega = 1.0f; // Relaxation parameter (related to viscosity)
     private float uInlet = 0.1f; // Inlet velocity
 
+    // Opt-in GPU acceleration (same contract as ParticleLifeEngine): the seam
+    // is only open when the crash-isolated probe proved OpenCL works, any
+    // failure falls back to the CPU path, and nothing here ever throws.
+    private LatticeBoltzmannGpu gpu;
+    private boolean gpuWanted;
+    private boolean solidDirty = true;
+
     @Override
     public void init(int width, int height) {
+        // A re-init resizes the grid: drop any open GPU seam so the next step
+        // reopens it at the new dimensions (gpuWanted survives the reset).
+        disableGpu();
+        solidDirty = true;
         this.width = width;
         this.height = height;
         this.f = new float[9][width][height];
@@ -43,6 +54,14 @@ public class LatticeBoltzmannEngine implements FluidEngine {
 
     @Override
     public void step() {
+        // Opt-in GPU path: one full offload (stream + collide kernels mirror
+        // the CPU loops below, including the buffer-swap artifact semantics so
+        // parity tests stay meaningful). Returns false on any problem and the
+        // CPU path runs unchanged.
+        if (tryGpuStep()) {
+            return;
+        }
+
         // 1. Streaming & Bounce-back
         for (int x = 0; x < width; x++) {
             for (int y = 0; y < height; y++) {
@@ -103,6 +122,93 @@ public class LatticeBoltzmannEngine implements FluidEngine {
         }
     }
 
+    // ------------------------------------------------------- GPU acceleration
+
+    /**
+     * Opt-in GPU acceleration for the streaming + collision steps. Never
+     * throws: availability is probed in a crash-isolated child JVM (a broken
+     * OpenCL driver can hard-crash a JVM in ways no catch clause can contain),
+     * and any open/run failure simply leaves the engine on its CPU path.
+     * Callers should check {@link #isGpuAccelerationActive()} for the real
+     * state rather than assuming the request was granted.
+     */
+    public synchronized void setGpuAcceleration(boolean enable) {
+        if (enable) {
+            gpuWanted = true;
+            if (width > 0 && gpu == null) {
+                tryOpenGpu();
+            }
+        } else {
+            gpuWanted = false;
+            disableGpu();
+        }
+    }
+
+    /** True when the GPU seam is open (or a granted request awaiting init). */
+    public boolean isGpuAccelerationActive() {
+        return gpu != null || (gpuWanted && LatticeBoltzmannGpu.isAvailable());
+    }
+
+    private synchronized void tryOpenGpu() {
+        if (gpu != null || !gpuWanted || width <= 0) {
+            return;
+        }
+        if (LatticeBoltzmannGpu.isAvailable()) {
+            try {
+                gpu = LatticeBoltzmannGpu.open(width, height);
+                solidDirty = true;
+            } catch (Throwable t) {
+                gpu = null;
+                gpuWanted = false;
+            }
+        } else {
+            gpuWanted = false;
+        }
+    }
+
+    private synchronized void disableGpu() {
+        LatticeBoltzmannGpu g = gpu;
+        gpu = null;
+        if (g != null) {
+            try {
+                g.close();
+            } catch (Throwable ignored) {
+                // Best-effort release: the seam reference is already dropped.
+            }
+        }
+    }
+
+    /**
+     * One GPU step (upload -> stream -> collide -> download). Returns false
+     * whenever the GPU path cannot run, releasing the seam and letting the
+     * caller fall through to the CPU loops.
+     */
+    private synchronized boolean tryGpuStep() {
+        if (!gpuWanted) {
+            return false;
+        }
+        if (gpu == null) {
+            tryOpenGpu();
+            if (gpu == null) {
+                return false;
+            }
+        }
+        try {
+            if (solidDirty) {
+                gpu.setSolid(solid);
+                solidDirty = false;
+            }
+            gpu.upload(f);
+            gpu.step(omega, uInlet);
+            f = gpu.download();
+            return true;
+        } catch (Throwable t) {
+            disableGpu();
+            gpuWanted = false;
+            return false;
+        }
+    }
+
     private int opposite(int i) {
         switch (i) {
             case 1: return 3;
@@ -156,6 +262,7 @@ public class LatticeBoltzmannEngine implements FluidEngine {
     public void addObstacle(int x, int y) {
         if (x >= 0 && x < width && y >= 0 && y < height) {
             solid[x][y] = true;
+            solidDirty = true;
         }
     }
 
