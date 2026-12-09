@@ -1153,100 +1153,7 @@ public class TinaController implements FlameHolder, LayerHolder, ScriptRunnerEnv
             boolean altPressed = e.isAltDown(); // || e.isAltGraphDown());
             boolean shiftPressed = e.isShiftDown();
             boolean ctrlPressed = e.isControlDown();
-            switch (e.getKeyCode()) {
-              // left
-              case 37:
-                if (flamePanel.getConfig().getMouseDragOperation() == MouseDragOperation.MOVE_TRIANGLE) {
-                  if (altPressed) {
-                    xForm_rotateLeft();
-                  }
-                  else if (ctrlPressed) {
-                    xForm_moveLeft(0.1);
-                  }
-                  else if (shiftPressed) {
-                    xForm_moveLeft(10.0);
-                  }
-                  else {
-                    xForm_moveLeft(1.0);
-                  }
-                }
-                else if (flamePanel.getConfig().getMouseDragOperation() == MouseDragOperation.GRADIENT) {
-                  gradientMarker_move(0, -1);
-                }
-                break;
-              // right
-              case 39:
-                if (flamePanel.getConfig().getMouseDragOperation() == MouseDragOperation.MOVE_TRIANGLE) {
-                  if (altPressed) {
-                    xForm_rotateRight();
-                  }
-                  else if (ctrlPressed) {
-                    xForm_moveRight(0.1);
-                  }
-                  else if (shiftPressed) {
-                    xForm_moveRight(10.0);
-                  }
-                  else {
-                    xForm_moveRight(1.0);
-                  }
-                }
-                else if (flamePanel.getConfig().getMouseDragOperation() == MouseDragOperation.GRADIENT) {
-                  gradientMarker_move(0, 1);
-                }
-                break;
-              // up
-              case 38:
-                if (flamePanel.getConfig().getMouseDragOperation() == MouseDragOperation.MOVE_TRIANGLE) {
-                  if (altPressed) {
-                    xForm_enlarge();
-                  }
-                  else if (ctrlPressed) {
-                    xForm_moveUp(0.1);
-                  }
-                  else if (shiftPressed) {
-                    xForm_moveUp(10.0);
-                  }
-                  else {
-                    xForm_moveUp(1.0);
-                  }
-                }
-                else if (flamePanel.getConfig().getMouseDragOperation() == MouseDragOperation.GRADIENT) {
-                  gradientMarker_move(1, 1);
-                }
-                break;
-              // down
-              case 40:
-                if (flamePanel.getConfig().getMouseDragOperation() == MouseDragOperation.MOVE_TRIANGLE) {
-                  if (altPressed) {
-                    xForm_shrink();
-                  }
-                  else if (ctrlPressed) {
-                    xForm_moveDown(0.1);
-                  }
-                  else if (shiftPressed) {
-                    xForm_moveDown(10.0);
-                  }
-                  else {
-                    xForm_moveDown(1.0);
-                  }
-                }
-                else if (flamePanel.getConfig().getMouseDragOperation() == MouseDragOperation.GRADIENT) {
-                  gradientMarker_move(1, -1);
-                }
-                break;
-              // 1
-              case 49:
-                if (flamePanel.getConfig().getMouseDragOperation() == MouseDragOperation.GRADIENT) {
-                  gradientMarker_selectColor(0);
-                }
-                break;
-              // 1
-              case 50:
-                if (flamePanel.getConfig().getMouseDragOperation() == MouseDragOperation.GRADIENT) {
-                  gradientMarker_selectColor(1);
-                }
-                break;
-            }
+            TinaKeyDispatch.keyPressed(fieldKeyDispatchHooks, e.getKeyCode(), altPressed, ctrlPressed, shiftPressed);
           }
           finally {
             flamePanel.requestFocus();
@@ -1976,6 +1883,67 @@ public class TinaController implements FlameHolder, LayerHolder, ScriptRunnerEnv
     @Override
     public void refreshFlameImage() {
       TinaController.this.refreshFlameImage(true, false, 1, true, false);
+    }
+  };
+
+  // Keyboard dispatch is delegated to TinaKeyDispatch (decomposition
+  // slice 4, the final one); the re-entrancy flag and focus handling stay in
+  // the anonymous KeyAdapter above.
+
+  private final TinaKeyDispatch.Hooks fieldKeyDispatchHooks = new TinaKeyDispatch.Hooks() {
+    @Override
+    public MouseDragOperation currentDragOperation() {
+      return flamePanel.getConfig().getMouseDragOperation();
+    }
+
+    @Override
+    public void xFormRotateLeft() {
+      TinaController.this.xForm_rotateLeft();
+    }
+
+    @Override
+    public void xFormRotateRight() {
+      TinaController.this.xForm_rotateRight();
+    }
+
+    @Override
+    public void xFormEnlarge() {
+      TinaController.this.xForm_enlarge();
+    }
+
+    @Override
+    public void xFormShrink() {
+      TinaController.this.xForm_shrink();
+    }
+
+    @Override
+    public void xFormMoveLeft(double pStep) {
+      TinaController.this.xForm_moveLeft(pStep);
+    }
+
+    @Override
+    public void xFormMoveRight(double pStep) {
+      TinaController.this.xForm_moveRight(pStep);
+    }
+
+    @Override
+    public void xFormMoveUp(double pStep) {
+      TinaController.this.xForm_moveUp(pStep);
+    }
+
+    @Override
+    public void xFormMoveDown(double pStep) {
+      TinaController.this.xForm_moveDown(pStep);
+    }
+
+    @Override
+    public void gradientMarkerMove(int pAxis, int pDelta) {
+      TinaController.this.gradientMarker_move(pAxis, pDelta);
+    }
+
+    @Override
+    public void gradientMarkerSelectColor(int pIndex) {
+      TinaController.this.gradientMarker_selectColor(pIndex);
     }
   };
 
