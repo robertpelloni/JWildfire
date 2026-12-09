@@ -41,7 +41,18 @@ public class LatticeBoltzmann3DEngine {
   private float tau = 1.0f;   // relaxation time (nu = (tau - 0.5)/3)
   private float forceX = 0.008f; // constant body force -> drives the flow
 
+  // Opt-in GPU acceleration (the ParticleLifeEngine contract): the seam is
+  // only open when the crash-isolated probe proved OpenCL works, any failure
+  // falls back to the CPU path, and nothing here ever throws.
+  private LatticeBoltzmann3DGpu gpu;
+  private boolean gpuWanted;
+  private boolean solidDirty = true;
+
   public void init(int width, int height, int depth) {
+    // A re-init resizes the grid: drop any open GPU seam so the next step
+    // reopens it at the new dimensions (gpuWanted survives the reset).
+    disableGpu();
+    solidDirty = true;
     this.width = width;
     this.height = height;
     this.depth = depth;
@@ -66,6 +77,7 @@ public class LatticeBoltzmann3DEngine {
   public void addObstacle(int x, int y, int z) {
     if (x >= 0 && x < width && y >= 0 && y < height && z >= 0 && z < depth) {
       obstacle[index(x, y, z)] = true;
+      solidDirty = true;
     }
   }
 
@@ -81,9 +93,18 @@ public class LatticeBoltzmann3DEngine {
         }
       }
     }
+    solidDirty = true;
   }
 
   public void step() {
+    // Opt-in GPU path: one full offload (collide + stream + macros kernels
+    // mirror the CPU loops below exactly, including the buffer-swap and the
+    // zero-fill semantics so parity tests stay meaningful). Returns false on
+    // any problem and the CPU path runs unchanged.
+    if (tryGpuStep()) {
+      return;
+    }
+
     int n = width * height * depth;
     // --- collision (BGK) with a constant body force in +x ---
     for (int cell = 0; cell < n; cell++) {
@@ -154,6 +175,98 @@ public class LatticeBoltzmann3DEngine {
     }
   }
 
+  // ------------------------------------------------------- GPU acceleration
+
+  /**
+   * Opt-in GPU acceleration for the collision + streaming + macro steps. Never
+   * throws: availability is probed in a crash-isolated child JVM (a broken
+   * OpenCL driver can hard-crash a JVM in ways no catch clause can contain),
+   * and any open/run failure simply leaves the engine on its CPU path.
+   * Callers should check {@link #isGpuAccelerationActive()} for the real
+   * state rather than assuming the request was granted.
+   */
+  public synchronized void setGpuAcceleration(boolean enable) {
+    if (enable) {
+      gpuWanted = true;
+      if (width > 0 && gpu == null) {
+        tryOpenGpu();
+      }
+    } else {
+      gpuWanted = false;
+      disableGpu();
+    }
+  }
+
+  /** True when the GPU seam is open (or a granted request awaiting init). */
+  public boolean isGpuAccelerationActive() {
+    return gpu != null || (gpuWanted && LatticeBoltzmann3DGpu.isAvailable());
+  }
+
+  private synchronized void tryOpenGpu() {
+    if (gpu != null || !gpuWanted || width <= 0) {
+      return;
+    }
+    if (LatticeBoltzmann3DGpu.isAvailable()) {
+      try {
+        gpu = LatticeBoltzmann3DGpu.open(width, height, depth);
+        solidDirty = true;
+      } catch (Throwable t) {
+        gpu = null;
+        gpuWanted = false;
+      }
+    } else {
+      gpuWanted = false;
+    }
+  }
+
+  private synchronized void disableGpu() {
+    LatticeBoltzmann3DGpu g = gpu;
+    gpu = null;
+    if (g != null) {
+      try {
+        g.close();
+      } catch (Throwable ignored) {
+        // Best-effort release: the seam reference is already dropped.
+      }
+    }
+  }
+
+  /**
+   * One GPU step (upload -> collide -> stream -> swap -> macros -> download).
+   * Returns false whenever the GPU path cannot run, releasing the seam and
+   * letting the caller fall through to the CPU loops. The state round-trips
+   * through host memory every step deliberately: a GPU failure mid-run must
+   * never leave the CPU path running on stale state (correctness over PCIe
+   * traffic; the alternative - keeping state resident - is noted as the
+   * optimization to make if the upload bandwidth ever shows up in previews).
+   */
+  private synchronized boolean tryGpuStep() {
+    if (!gpuWanted) {
+      return false;
+    }
+    if (gpu == null) {
+      tryOpenGpu();
+      if (gpu == null) {
+        return false;
+      }
+    }
+    try {
+      if (solidDirty) {
+        gpu.setSolid(obstacle);
+        solidDirty = false;
+      }
+      gpu.upload(f, rho, ux, uy, uz);
+      gpu.step(1.0f / tau, forceX);
+      System.arraycopy(gpu.downloadF(), 0, f, 0, f.length);
+      gpu.downloadMacros(rho, ux, uy, uz);
+      return true;
+    } catch (Throwable t) {
+      disableGpu();
+      gpuWanted = false;
+      return false;
+    }
+  }
+
   private int index(int x, int y, int z) {
     return (z * height + y) * width + x;
   }
@@ -161,6 +274,21 @@ public class LatticeBoltzmann3DEngine {
   /** Density field, flattened x-fastest: rho[z * height * width + y * width + x]. */
   public float[] getDensity() {
     return rho;
+  }
+
+  /**
+   * Velocity field, flattened x-fastest, 3 components per cell:
+   * [3*i + 0]=ux, [3*i + 1]=uy, [3*i + 2]=uz at cell i.
+   */
+  public float[] getVelocity() {
+    int n = width * height * depth;
+    float[] velocity = new float[3 * n];
+    for (int cell = 0; cell < n; cell++) {
+      velocity[3 * cell] = ux[cell];
+      velocity[3 * cell + 1] = uy[cell];
+      velocity[3 * cell + 2] = uz[cell];
+    }
+    return velocity;
   }
 
   public boolean[] getObstacles() {
